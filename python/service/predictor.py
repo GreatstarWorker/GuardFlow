@@ -1,0 +1,351 @@
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import logging
+import os
+import pickle
+import signal
+import threading
+from typing import Any, Dict, Optional
+
+from kafka import KafkaConsumer, KafkaProducer, TopicPartition
+from kafka.errors import KafkaTimeoutError
+from kafka.structs import OffsetAndMetadata
+
+PARSED_TOPIC = os.getenv("KAFKA_PARSED_TOPIC", "guardflow.parsed.flows")
+RESULT_TOPIC = os.getenv("KAFKA_RESULT_TOPIC", "guardflow.infer.results")
+DLQ_TOPIC = os.getenv("KAFKA_DLQ_TOPIC", "guardflow.infer.results.dlq")
+BOOTSTRAP = os.getenv("KAFKA_ADDR", "localhost:9092")
+MODEL_PATH = os.getenv("MODEL_PATH", "./python/model/guardflow.pkl")
+MODEL_SHA256 = os.getenv("MODEL_SHA256", "").strip()
+MODEL_DIR = os.getenv("MODEL_DIR", "./python/model")
+MODEL_ALLOWLIST_DIRS = os.getenv("MODEL_ALLOWLIST_DIRS", "").strip()
+MODEL_ALLOWLIST_FILES = os.getenv("MODEL_ALLOWLIST_FILES", "").strip()
+MODEL_OWNER_UID = os.getenv("MODEL_OWNER_UID", "").strip()
+MODEL_OWNER_GID = os.getenv("MODEL_OWNER_GID", "").strip()
+FEATURE_KEYS = [key.strip() for key in os.getenv("FEATURE_KEYS", "").split(",") if key.strip()]
+ATTACK_TYPES = ["DDoS", "PortScan", "BruteForce", "Malicious"]
+MOCK_MODE = os.getenv("MOCK", "0").strip() == "1"
+
+logging.basicConfig(level=logging.INFO)
+LOGGER = logging.getLogger("guardflow.predictor")
+
+
+@dataclass(frozen=True)
+class InferResult:
+    id: str
+    ts: Optional[str]
+    src_ip: str
+    dst_ip: str
+    attack_type: str
+    is_attack: bool
+    score: float
+
+
+class MockModel:
+    def predict_proba(self, vectors: list[list[float]]) -> list[list[float]]:
+        results: list[list[float]] = []
+        for vector in vectors:
+            base = sum(float(value) for value in vector)
+            score = (base % 100) / 100
+            if score < 0.01:
+                score = 0.01
+            if score > 0.99:
+                score = 0.99
+            results.append([1 - score, score])
+        return results
+
+
+class Predictor:
+    def __init__(self, model_path: str, model_dir: str, expected_hash: str) -> None:
+        model_path_real = os.path.realpath(model_path)
+        model_dir_real = os.path.realpath(model_dir)
+        if os.path.commonpath([model_path_real, model_dir_real]) != model_dir_real:
+            raise RuntimeError("model path must be within model directory")
+        if not expected_hash and not MOCK_MODE:
+            raise RuntimeError("MODEL_SHA256 is required")
+        if not FEATURE_KEYS:
+            raise RuntimeError("FEATURE_KEYS is required")
+        if MOCK_MODE:
+            self.model = MockModel()
+            return
+        self._enforce_trust_boundary(model_path_real)
+        try:
+            with open(model_path_real, "rb") as f:
+                payload = f.read()
+            self._verify_hash(payload, expected_hash)
+            self.model = pickle.loads(payload)
+        except (OSError, pickle.UnpicklingError) as exc:
+            raise RuntimeError(f"failed to load model: {exc}") from exc
+
+    @staticmethod
+    def _parse_allowlist(raw: str) -> list[str]:
+        entries = [item.strip() for item in raw.split(",") if item.strip()]
+        return [os.path.realpath(entry) for entry in entries]
+
+    @staticmethod
+    def _parse_optional_int(value: str, label: str) -> Optional[int]:
+        if not value:
+            return None
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise RuntimeError(f"{label} must be an integer") from exc
+
+    @staticmethod
+    def _enforce_trust_boundary(path: str) -> None:
+        if not MODEL_ALLOWLIST_DIRS and not MODEL_ALLOWLIST_FILES:
+            raise RuntimeError("MODEL_ALLOWLIST_DIRS or MODEL_ALLOWLIST_FILES is required")
+        allow_dirs = Predictor._parse_allowlist(MODEL_ALLOWLIST_DIRS)
+        allow_files = Predictor._parse_allowlist(MODEL_ALLOWLIST_FILES)
+        real_path = os.path.realpath(path)
+        allowed = False
+        if allow_files and real_path in allow_files:
+            allowed = True
+        elif allow_dirs:
+            allowed = any(
+                os.path.commonpath([real_path, allow_dir]) == allow_dir for allow_dir in allow_dirs
+            )
+        if not allowed:
+            raise RuntimeError("model path not in allowlist")
+        try:
+            stat_info = os.stat(real_path)
+        except OSError as exc:
+            raise RuntimeError(f"failed to stat model: {exc}") from exc
+        if not os.path.isfile(real_path):
+            raise RuntimeError("model path must be a regular file")
+        if stat_info.st_mode & 0o022:
+            raise RuntimeError("model file is group/world writable; run chmod 640")
+        uid = Predictor._parse_optional_int(MODEL_OWNER_UID, "MODEL_OWNER_UID")
+        gid = Predictor._parse_optional_int(MODEL_OWNER_GID, "MODEL_OWNER_GID")
+        if uid is None:
+            uid = os.getuid()
+        if stat_info.st_uid != uid:
+            raise RuntimeError("model owner uid mismatch")
+        if gid is not None and stat_info.st_gid != gid:
+            raise RuntimeError("model owner gid mismatch")
+
+    @staticmethod
+    def _verify_hash(payload: bytes, expected: str) -> None:
+        digest = hashlib.sha256(payload)
+        actual = digest.hexdigest()
+        if actual != expected:
+            raise RuntimeError("model hash mismatch")
+
+    def predict(self, record: Dict[str, Any]) -> InferResult:
+        src_ip = record.get("src_ip")
+        dst_ip = record.get("dst_ip")
+        ts = record.get("ts")
+        if not isinstance(src_ip, str) or not isinstance(dst_ip, str):
+            raise ValueError("src_ip or dst_ip missing/invalid")
+        if ts is not None and not isinstance(ts, str):
+            raise ValueError("ts must be string or null")
+        features = record.get("features", {})
+        if not isinstance(features, dict) or not features:
+            raise ValueError("features missing or invalid")
+        keys = FEATURE_KEYS
+        missing = [key for key in keys if key not in features]
+        if missing:
+            raise ValueError(f"missing features: {missing}")
+        for key in keys:
+            value = features[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"feature {key} must be numeric")
+        vector = [features[key] for key in keys]
+        if not hasattr(self.model, "predict_proba"):
+            raise RuntimeError("model does not support predict_proba")
+        score = float(self.model.predict_proba([vector])[0][1])
+        is_attack = score >= 0.5
+        attack_type = "normal"
+        if ts is None:
+            ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        else:
+            ts = normalize_timestamp(ts)
+            if ts is None:
+                ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if is_attack:
+            seed = f"{src_ip}:{dst_ip}:{ts}".encode("utf-8")
+            digest = hashlib.sha256(seed).hexdigest()
+            index = int(digest[:8], 16) % len(ATTACK_TYPES)
+            attack_type = ATTACK_TYPES[index]
+        return InferResult(
+            id=f"{src_ip}-{dst_ip}-{ts}",
+            ts=ts,
+            src_ip=src_ip,
+            dst_ip=dst_ip,
+            attack_type=attack_type,
+            is_attack=is_attack,
+            score=score,
+        )
+
+
+def normalize_timestamp(ts: Optional[str]) -> Optional[str]:
+    if ts is None or ts == "":
+        return None
+    parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def validate_record(record: Any) -> Dict[str, Any]:
+    if not isinstance(record, dict):
+        raise ValueError("record must be object")
+    if "src_ip" not in record or "dst_ip" not in record:
+        raise ValueError("record missing src_ip or dst_ip")
+    if "features" not in record:
+        raise ValueError("record missing features")
+    return record
+
+
+def safe_deserialize(payload: bytes) -> Dict[str, Any] | None:
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        LOGGER.warning("invalid json payload: %s", exc)
+        return None
+
+
+def build_consumer() -> KafkaConsumer:
+    return KafkaConsumer(
+        PARSED_TOPIC,
+        bootstrap_servers=BOOTSTRAP,
+        value_deserializer=safe_deserialize,
+        auto_offset_reset="latest",
+        enable_auto_commit=False,
+        group_id="guardflow-python",
+    )
+
+
+def build_producer() -> KafkaProducer:
+    return KafkaProducer(
+        bootstrap_servers=BOOTSTRAP,
+        value_serializer=lambda v: json.dumps(v).encode("utf-8"),
+        retries=5,
+        request_timeout_ms=10000,
+        linger_ms=5,
+        enable_idempotence=True,
+        acks="all",
+    )
+
+
+def send_with_retry(producer: KafkaProducer, topic: str, payload: Dict[str, Any]) -> None:
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            future = producer.send(topic, payload)
+            future.get(timeout=10)
+            return
+        except KafkaTimeoutError as exc:
+            last_exc = exc
+            LOGGER.warning("send timeout (attempt %s): %s", attempt + 1, exc)
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            LOGGER.warning("send failed (attempt %s): %s", attempt + 1, exc)
+    if last_exc:
+        raise last_exc
+
+
+def build_dlq_payload(record: Dict[str, Any], reason: str) -> Dict[str, Any]:
+    safe_record = record if isinstance(record, dict) else {}
+    ts = safe_record.get("ts")
+    dlq_record = {
+        "src_ip": safe_record.get("src_ip"),
+        "dst_ip": safe_record.get("dst_ip"),
+        "ts": ts,
+        "attack_type": safe_record.get("attack_type"),
+        "protocol": safe_record.get("protocol"),
+    }
+    return {"reason": reason, "record": dlq_record}
+
+
+def send_dlq_with_retry(producer: KafkaProducer, record: Dict[str, Any], reason: str) -> None:
+    dlq_payload = build_dlq_payload(record, reason)
+    send_with_retry(producer, DLQ_TOPIC, dlq_payload)
+
+
+def commit_message(consumer: KafkaConsumer, message: Any) -> None:
+    if message is None:
+        return
+    partition = TopicPartition(message.topic, message.partition)
+    leader_epoch = getattr(message, "leader_epoch", -1)
+    offsets = {partition: OffsetAndMetadata(message.offset + 1, None, leader_epoch)}
+    consumer.commit(offsets=offsets)
+
+
+def main() -> None:
+    predictor = Predictor(MODEL_PATH, MODEL_DIR, MODEL_SHA256)
+    consumer = build_consumer()
+    producer = build_producer()
+    stop_signal = threading.Event()
+
+    def handle_shutdown(_sig: int, _frame: Any) -> None:
+        stop_signal.set()
+        consumer.wakeup()
+
+    signal.signal(signal.SIGINT, handle_shutdown)
+    signal.signal(signal.SIGTERM, handle_shutdown)
+
+    try:
+        while not stop_signal.is_set():
+            try:
+                records = consumer.poll(timeout_ms=1000)
+            except Exception:
+                if stop_signal.is_set():
+                    break
+                raise
+            for messages in records.values():
+                for message in messages:
+                    if stop_signal.is_set():
+                        break
+                    record = message.value
+                    if record is None:
+                        record = {}
+                    try:
+                        record = validate_record(record)
+                        result = predictor.predict(record)
+                        payload = {
+                            "id": result.id,
+                            "ts": result.ts
+                            or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                            "src_ip": result.src_ip,
+                            "dst_ip": result.dst_ip,
+                            "attack_type": result.attack_type,
+                            "is_attack": result.is_attack,
+                            "score": result.score,
+                        }
+                        send_with_retry(producer, RESULT_TOPIC, payload)
+                        commit_message(consumer, message)
+                    except KafkaTimeoutError as exc:
+                        LOGGER.exception("send timeout: %s", exc)
+                    except (ValueError, RuntimeError) as exc:
+                        LOGGER.warning("predict failed: %s", exc)
+                        try:
+                            send_dlq_with_retry(producer, record, str(exc))
+                            commit_message(consumer, message)
+                        except KafkaTimeoutError as dlq_exc:
+                            LOGGER.exception("dlq timeout: %s", dlq_exc)
+                        except Exception as dlq_exc:  # noqa: BLE001
+                            LOGGER.exception("dlq failed: %s", dlq_exc)
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.exception("unexpected error: %s", exc)
+                        try:
+                            send_dlq_with_retry(producer, record, str(exc))
+                            commit_message(consumer, message)
+                        except KafkaTimeoutError as dlq_exc:
+                            LOGGER.exception("dlq timeout: %s", dlq_exc)
+                        except Exception as dlq_exc:  # noqa: BLE001
+                            LOGGER.exception("dlq failed: %s", dlq_exc)
+                if stop_signal.is_set():
+                    break
+    except KeyboardInterrupt:
+        LOGGER.info("shutdown requested")
+    finally:
+        producer.flush(10)
+        producer.close()
+        consumer.close()
+
+
+if __name__ == "__main__":
+    main()
