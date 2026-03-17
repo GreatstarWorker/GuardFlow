@@ -1,0 +1,1 @@
+{"raw_topic":"guardflow.raw.packets","parsed_topic":"guardflow.parsed.flows","result_topic":"guardflow.infer.results","kafka_addr":"localhost:9092","sse_heartbeat_interval":"10s","result_log_path":"result/result.log"}
