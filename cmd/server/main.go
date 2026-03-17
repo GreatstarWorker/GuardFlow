@@ -1,0 +1,220 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/GreatstarWorker/GuardFlow/internal/api"
+	"github.com/GreatstarWorker/GuardFlow/internal/capture"
+	"github.com/GreatstarWorker/GuardFlow/internal/kafka"
+	"github.com/GreatstarWorker/GuardFlow/internal/model"
+	"github.com/GreatstarWorker/GuardFlow/internal/state"
+	"github.com/GreatstarWorker/GuardFlow/internal/summary"
+	"github.com/GreatstarWorker/GuardFlow/internal/stream"
+)
+
+const (
+	defaultKafkaAddr         = "localhost:9092"
+	defaultRawTopic          = "guardflow.raw.packets"
+	defaultParsedTopic       = "guardflow.parsed.flows"
+	defaultResultTopic       = "guardflow.infer.results"
+	defaultGroupID           = "guardflow-go"
+	defaultDevice            = "en0"
+	defaultResultLogPath     = "result/result.log"
+	defaultHeartbeatInterval = 10 * time.Second
+	defaultConfigPath        = "config.json"
+)
+
+func main() {
+	configPath := getEnv("CONFIG_PATH", defaultConfigPath)
+	config, configErr := loadConfig(configPath)
+
+	kafkaAddr := getEnv("KAFKA_ADDR", configValue(config, configErr, "kafka_addr", defaultKafkaAddr))
+	rawTopic := getEnv("KAFKA_RAW_TOPIC", configValue(config, configErr, "raw_topic", defaultRawTopic))
+	parsedTopic := getEnv("KAFKA_PARSED_TOPIC", configValue(config, configErr, "parsed_topic", defaultParsedTopic))
+	resultTopic := getEnv("KAFKA_RESULT_TOPIC", configValue(config, configErr, "result_topic", defaultResultTopic))
+	groupID := getEnv("KAFKA_GROUP_ID", defaultGroupID)
+	device := getEnv("CAPTURE_DEVICE", defaultDevice)
+	resultLogPath := getEnv("RESULT_LOG_PATH", configValue(config, configErr, "result_log_path", defaultResultLogPath))
+	heartbeatInterval := parseDurationEnv("SSE_HEARTBEAT_INTERVAL", configDurationValue(config, configErr, "sse_heartbeat_interval", defaultHeartbeatInterval))
+
+	stateMgr := state.NewManager()
+	summaryTracker := summary.NewTracker()
+	resultWriter := summary.NewResultWriter()
+	hub := stream.NewHub(heartbeatInterval)
+
+	control := capture.NewController()
+
+	producer, err := kafka.NewProducer([]string{kafkaAddr}, rawTopic, parsedTopic)
+	if err != nil {
+		log.Fatalf("create kafka producer: %v", err)
+	}
+	defer producer.Close()
+
+	collector := capture.NewCollector(device, producer, control, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	consumer, err := kafka.NewResultConsumer([]string{kafkaAddr}, groupID, resultTopic, func(result model.InferResult) {
+		current := summaryTracker.Update(result)
+		hub.Broadcast(current)
+	})
+	if err != nil {
+		log.Fatalf("create kafka consumer: %v", err)
+	}
+	defer consumer.Close()
+
+	go func() {
+		if err := consumer.Start(ctx); err != nil {
+			log.Println("consumer stopped:", err)
+		}
+	}()
+
+	server := api.NewServer(stateMgr, summaryTracker, hub)
+	server.RegisterStart(func() error {
+		if stateMgr.Status() == model.StatusRunning {
+			return nil
+		}
+		control.Resume()
+		go func() {
+			if err := collector.Run(ctx); err != nil {
+				log.Println("collector stopped:", err)
+			}
+		}()
+		return nil
+	})
+	server.RegisterPause(func() error {
+		control.Pause()
+		return nil
+	})
+	server.RegisterStop(func() error {
+		control.Pause()
+		if err := resultWriter.WriteJSONL(summaryTracker.Results(), resultLogPath); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+
+	hub.UpdateStatus(stateMgr.Status())
+
+	httpServer := &http.Server{Addr: ":8080", Handler: server.Routes()}
+
+	go func() {
+		log.Println("server listening on :8080")
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+
+	signalCh := make(chan os.Signal, 1)
+	signal.Notify(signalCh, syscall.SIGINT, syscall.SIGTERM)
+	<-signalCh
+	cancel()
+	_ = httpServer.Shutdown(context.Background())
+}
+
+func getEnv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+type appConfig struct {
+	RawTopic             string `json:"raw_topic"`
+	ParsedTopic          string `json:"parsed_topic"`
+	ResultTopic          string `json:"result_topic"`
+	KafkaAddr            string `json:"kafka_addr"`
+	SSEHeartbeatInterval string `json:"sse_heartbeat_interval"`
+	ResultLogPath        string `json:"result_log_path"`
+}
+
+func loadConfig(path string) (appConfig, error) {
+	if path == "" {
+		return appConfig{}, nil
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return appConfig{}, nil
+		}
+		return appConfig{}, err
+	}
+	var cfg appConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return appConfig{}, err
+	}
+	return cfg, nil
+}
+
+func configValue(cfg appConfig, cfgErr error, key string, fallback string) string {
+	if cfgErr != nil {
+		return fallback
+	}
+	switch key {
+	case "raw_topic":
+		if cfg.RawTopic != "" {
+			return cfg.RawTopic
+		}
+	case "parsed_topic":
+		if cfg.ParsedTopic != "" {
+			return cfg.ParsedTopic
+		}
+	case "result_topic":
+		if cfg.ResultTopic != "" {
+			return cfg.ResultTopic
+		}
+	case "kafka_addr":
+		if cfg.KafkaAddr != "" {
+			return cfg.KafkaAddr
+		}
+	case "sse_heartbeat_interval":
+		if cfg.SSEHeartbeatInterval != "" {
+			return cfg.SSEHeartbeatInterval
+		}
+	case "result_log_path":
+		if cfg.ResultLogPath != "" {
+			return cfg.ResultLogPath
+		}
+	}
+	return fallback
+}
+
+func configDurationValue(cfg appConfig, cfgErr error, key string, fallback time.Duration) time.Duration {
+	if cfgErr != nil {
+		return fallback
+	}
+	value := configValue(cfg, cfgErr, key, "")
+	if value == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func parseDurationEnv(key string, fallback time.Duration) time.Duration {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		log.Printf("invalid %s=%q, using default %s", key, value, fallback)
+		return fallback
+	}
+	if duration <= 0 {
+		log.Printf("invalid %s=%q, using default %s", key, value, fallback)
+		return fallback
+	}
+	return duration
+}
