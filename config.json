@@ -1,1 +1,1 @@
-{"raw_topic":"guardflow.raw.packets","parsed_topic":"guardflow.parsed.flows","result_topic":"guardflow.infer.results","kafka_addr":"localhost:9092","sse_heartbeat_interval":"10s","result_log_path":"result/result.log"}
+{"raw_topic":"guardflow.raw.packets","parsed_topic":"guardflow.parsed.flows","result_topic":"guardflow.infer.results","kafka_addr":"localhost:9092","sse_heartbeat_interval":"10s","result_log_path":"result/result.log","model_sha256":"8ee430fafbf4d4901a2b5dc5f22bf8c4b6e320841f95f1074ab339118459b3be"}

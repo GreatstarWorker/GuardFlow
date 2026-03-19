@@ -8,6 +8,7 @@ import pickle
 import signal
 import threading
 from typing import Any, Dict, Optional
+import sys
 
 from kafka import KafkaConsumer, KafkaProducer, TopicPartition
 from kafka.errors import KafkaTimeoutError
@@ -75,8 +76,9 @@ class Predictor:
             with open(model_path_real, "rb") as f:
                 payload = f.read()
             self._verify_hash(payload, expected_hash)
+            self._prepare_model_imports()
             self.model = pickle.loads(payload)
-        except (OSError, pickle.UnpicklingError) as exc:
+        except (OSError, pickle.UnpicklingError, ImportError, RuntimeError) as exc:
             raise RuntimeError(f"failed to load model: {exc}") from exc
 
     @staticmethod
@@ -92,6 +94,32 @@ class Predictor:
             return int(value)
         except ValueError as exc:
             raise RuntimeError(f"{label} must be an integer") from exc
+
+    @staticmethod
+    def _prepare_model_imports() -> None:
+        repo_root = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
+        module_path = os.path.join(repo_root, "train_model.py")
+        if not os.path.isfile(module_path):
+            raise RuntimeError("train_model.py not found")
+        existing = sys.modules.get("train_model")
+        if existing is not None:
+            existing_path = getattr(existing, "__file__", "")
+            if existing_path and os.path.realpath(existing_path) == module_path:
+                return
+            sys.modules.pop("train_model", None)
+            raise RuntimeError("train_model module path mismatch")
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("train_model", module_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("failed to load train_model module")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["train_model"] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop("train_model", None)
+            raise
 
     @staticmethod
     def _enforce_trust_boundary(path: str) -> None:
