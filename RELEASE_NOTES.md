@@ -1,3 +1,45 @@
+# v0.4.0 (Draft)
+
+## ✨ Highlights
+- Completed Phase-4 online inference validation and rollback drill workflow.
+- Added predictor preflight checks before service startup to block unsafe model deployments.
+- Added reusable runbook for bad-model interception, rollback, and recovery verification.
+
+## ✅ Deployment & Runtime Hardening
+- `start.sh`
+  - Runs `python -m python.service.predictor --preflight` before launching services.
+  - Auto-wires deployment defaults for:
+    - `MODEL_PATH`
+    - `MODEL_DIR`
+    - `MODEL_SHA256` (resolved from `CONFIG_PATH` / `config.json`)
+    - `MODEL_ALLOWLIST_FILES`
+    - `MODEL_OWNER_UID` / `MODEL_OWNER_GID`
+    - `FEATURE_KEYS`
+- `python/service/predictor.py`
+  - Added `--preflight` mode for deployment contract verification.
+  - Refactored model loading into reusable validation path.
+  - Added explicit runtime dependency checks for Kafka client availability.
+
+## 📘 Runbook & Docs
+- Added `docs/PHASE4_ONLINE_VALIDATION.md` with:
+  - Online inference validation steps
+  - DLQ verification flow
+  - Rollback drill SOP
+  - Reusable command templates
+  - SHA retrieval helper and verification message injection example
+- Updated README with Phase-4 runbook entry and preflight-first startup guidance.
+
+## 🧪 Verification
+- Python tests:
+  - `python -m pytest python/tests/ -q -v`
+  - **42 passed**
+- Rollback drill validated:
+  - bad permission model blocked
+  - bad SHA model blocked
+  - rollback to phase-3 model recovered inference chain
+
+---
+
 # v0.3.0
 
 ## ✨ Highlights

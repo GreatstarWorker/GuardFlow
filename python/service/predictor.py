@@ -1,3 +1,4 @@
+import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -10,9 +11,21 @@ import threading
 from typing import Any, Dict, Optional
 import sys
 
-from kafka import KafkaConsumer, KafkaProducer, TopicPartition
-from kafka.errors import KafkaTimeoutError
-from kafka.structs import OffsetAndMetadata
+try:
+    from kafka import KafkaConsumer, KafkaProducer, TopicPartition
+    from kafka.errors import KafkaTimeoutError
+    from kafka.structs import OffsetAndMetadata
+    KAFKA_AVAILABLE = True
+except ModuleNotFoundError:
+    KafkaConsumer = Any  # type: ignore[assignment]
+    KafkaProducer = Any  # type: ignore[assignment]
+    TopicPartition = Any  # type: ignore[assignment]
+    OffsetAndMetadata = Any  # type: ignore[assignment]
+
+    class KafkaTimeoutError(Exception):
+        pass
+
+    KAFKA_AVAILABLE = False
 
 PARSED_TOPIC = os.getenv("KAFKA_PARSED_TOPIC", "guardflow.parsed.flows")
 RESULT_TOPIC = os.getenv("KAFKA_RESULT_TOPIC", "guardflow.infer.results")
@@ -60,6 +73,21 @@ class MockModel:
 
 class Predictor:
     def __init__(self, model_path: str, model_dir: str, expected_hash: str) -> None:
+        model, active_feature_keys = self.load_and_validate(model_path, model_dir, expected_hash)
+        self.model = model
+        self.active_feature_keys = active_feature_keys
+
+    @staticmethod
+    def _active_feature_keys_from_model(model: Any) -> list[str]:
+        active_feature_keys = list(getattr(model, "active_feature_keys", FEATURE_KEYS))
+        if not active_feature_keys:
+            raise RuntimeError("model active_feature_keys must not be empty")
+        if any(key not in FEATURE_KEYS for key in active_feature_keys):
+            raise RuntimeError("model active_feature_keys must be a subset of FEATURE_KEYS")
+        return active_feature_keys
+
+    @classmethod
+    def load_and_validate(cls, model_path: str, model_dir: str, expected_hash: str) -> tuple[Any, list[str]]:
         model_path_real = os.path.realpath(model_path)
         model_dir_real = os.path.realpath(model_dir)
         if os.path.commonpath([model_path_real, model_dir_real]) != model_dir_real:
@@ -69,17 +97,35 @@ class Predictor:
         if not FEATURE_KEYS:
             raise RuntimeError("FEATURE_KEYS is required")
         if MOCK_MODE:
-            self.model = MockModel()
-            return
-        self._enforce_trust_boundary(model_path_real)
+            return MockModel(), FEATURE_KEYS
+        cls._enforce_trust_boundary(model_path_real)
         try:
             with open(model_path_real, "rb") as f:
                 payload = f.read()
-            self._verify_hash(payload, expected_hash)
-            self._prepare_model_imports()
-            self.model = pickle.loads(payload)
+            cls._verify_hash(payload, expected_hash)
+            cls._prepare_model_imports()
+            model = pickle.loads(payload)
         except (OSError, pickle.UnpicklingError, ImportError, RuntimeError) as exc:
             raise RuntimeError(f"failed to load model: {exc}") from exc
+        return model, cls._active_feature_keys_from_model(model)
+
+    @classmethod
+    def preflight(cls, model_path: str, model_dir: str, expected_hash: str) -> dict[str, Any]:
+        if not KAFKA_AVAILABLE:
+            raise RuntimeError("kafka-python is required for runtime")
+        model, active_feature_keys = cls.load_and_validate(model_path, model_dir, expected_hash)
+        model_path_real = os.path.realpath(model_path)
+        return {
+            "model_path": model_path_real,
+            "model_sha256": expected_hash,
+            "active_feature_keys": active_feature_keys,
+            "mock_mode": MOCK_MODE,
+            "model_type": type(model).__name__,
+            "kafka_addr": BOOTSTRAP,
+            "parsed_topic": PARSED_TOPIC,
+            "result_topic": RESULT_TOPIC,
+            "dlq_topic": DLQ_TOPIC,
+        }
 
     @staticmethod
     def _parse_allowlist(raw: str) -> list[str]:
@@ -172,7 +218,7 @@ class Predictor:
         features = record.get("features", {})
         if not isinstance(features, dict) or not features:
             raise ValueError("features missing or invalid")
-        keys = FEATURE_KEYS
+        keys = self.active_feature_keys
         missing = [key for key in keys if key not in features]
         if missing:
             raise ValueError(f"missing features: {missing}")
@@ -236,6 +282,8 @@ def safe_deserialize(payload: bytes) -> Dict[str, Any] | None:
 
 
 def build_consumer() -> KafkaConsumer:
+    if not KAFKA_AVAILABLE:
+        raise RuntimeError("kafka-python is required to run predictor consumer")
     return KafkaConsumer(
         PARSED_TOPIC,
         bootstrap_servers=BOOTSTRAP,
@@ -247,6 +295,8 @@ def build_consumer() -> KafkaConsumer:
 
 
 def build_producer() -> KafkaProducer:
+    if not KAFKA_AVAILABLE:
+        raise RuntimeError("kafka-python is required to run predictor producer")
     return KafkaProducer(
         bootstrap_servers=BOOTSTRAP,
         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
@@ -302,7 +352,19 @@ def commit_message(consumer: KafkaConsumer, message: Any) -> None:
     consumer.commit(offsets=offsets)
 
 
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="GuardFlow predictor")
+    parser.add_argument("--preflight", action="store_true", help="run model/deploy preflight checks and exit")
+    return parser
+
+
 def main() -> None:
+    parser = _build_arg_parser()
+    args = parser.parse_args()
+    if args.preflight:
+        payload = Predictor.preflight(MODEL_PATH, MODEL_DIR, MODEL_SHA256)
+        print(json.dumps(payload, ensure_ascii=False))
+        return
     predictor = Predictor(MODEL_PATH, MODEL_DIR, MODEL_SHA256)
     consumer = build_consumer()
     producer = build_producer()

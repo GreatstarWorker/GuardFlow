@@ -259,14 +259,13 @@ def test_rejects_symlink_outside_model_dir():
             if path.exists() or path.is_symlink():
                 path.unlink()
 
-
-def test_rejects_non_file_path():
+def test_rejects_non_regular_file_path():
     temp_path = _setup_temp_model()
     try:
         env = _base_env() | {
             "MOCK": "0",
             "MODEL_SHA256": "deadbeef",
-            "MODEL_ALLOWLIST_FILES": str(temp_path.parent),
+            "MODEL_ALLOWLIST_DIRS": str(temp_path.parent),
             "MODEL_PATH": str(temp_path.parent),
             "MODEL_DIR": str(temp_path.parent),
         }
@@ -276,6 +275,37 @@ def test_rejects_non_file_path():
         except RuntimeError as exc:
             assert "regular file" in str(exc).lower()
         else:
-            raise AssertionError("expected regular file failure")
+            raise AssertionError("expected regular file boundary failure")
     finally:
         _cleanup_temp_root()
+
+
+def test_rejects_invalid_active_feature_keys_subset():
+    env = _base_env()
+    module = _reload_predictor(env)
+
+    class _Model:
+        active_feature_keys = ["f3"]
+
+    try:
+        module.Predictor._active_feature_keys_from_model(_Model())
+    except RuntimeError as exc:
+        assert "subset" in str(exc).lower()
+    else:
+        raise AssertionError("expected active_feature_keys subset failure")
+
+
+def test_preflight_returns_runtime_contract_in_mock_mode():
+    env = _base_env() | {
+        "KAFKA_ADDR": "localhost:9092",
+        "KAFKA_PARSED_TOPIC": "guardflow.parsed.flows",
+        "KAFKA_RESULT_TOPIC": "guardflow.infer.results",
+        "KAFKA_DLQ_TOPIC": "guardflow.infer.results.dlq",
+    }
+    module = _reload_predictor(env)
+    payload = module.Predictor.preflight(env["MODEL_PATH"], env["MODEL_DIR"], "")
+    assert payload["mock_mode"] is True
+    assert payload["active_feature_keys"] == ["f1", "f2"]
+    assert payload["parsed_topic"] == "guardflow.parsed.flows"
+    assert payload["result_topic"] == "guardflow.infer.results"
+    assert payload["dlq_topic"] == "guardflow.infer.results.dlq"

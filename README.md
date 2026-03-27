@@ -32,7 +32,7 @@
 | `CAPTURE_DEVICE` | 抓包网卡 | `en0` | env > 默认 |
 | `RESULT_LOG_PATH` | 结果日志路径 | `result/result.log` | env > config.json > 默认 |
 | `CONFIG_PATH` | Go 配置文件路径（用于 kafka/心跳/日志默认值） | `config.json` | env > 默认 |
-| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow.pkl` | env > 默认 |
+| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow_phase3.pkl`（`start.sh` 默认） | env > 默认 |
 | `MODEL_SHA256` | Python 模型 SHA256 | 空（MOCK=1 时可空） | env > 默认 |
 | `MODEL_ALLOWLIST_DIRS` | Python 模型允许目录（绝对路径逗号分隔） | 空 | env > 默认 |
 | `MODEL_ALLOWLIST_FILES` | Python 模型允许文件（绝对路径逗号分隔） | 空 | env > 默认 |
@@ -185,6 +185,24 @@ Cross-day 矩阵：
 - 写入 `python/model/guardflow_phase3_metadata.json`（可通过 `--metadata-output` 自定义）
 - 自动更新 `config.json` 中的 `model_sha256`
 
+
+### Phase-4 在线验证与回滚手册
+
+Phase-4 的在线推理验证、坏模型拦截、回滚演练请参考：
+
+- `docs/PHASE4_ONLINE_VALIDATION.md`
+
+推荐先执行：
+
+```bash
+python -m python.service.predictor --preflight
+```
+
+确认模型路径、SHA256、active features 与 Kafka topics 后再启动：
+
+```bash
+./start.sh
+```
 
 ### 前端开发
 
