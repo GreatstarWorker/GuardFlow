@@ -1,0 +1,270 @@
+{
+  "trained_at": "2026-03-27T07:48:58.026994+00:00",
+  "dataset": "ids2018",
+  "dataset_files": [
+    "data/cic-ids2018/Wednesday-21-02-2018_TrafficForML_CICFlowMeter.csv",
+    "data/cic-ids2018/Thursday-22-02-2018_TrafficForML_CICFlowMeter.csv"
+  ],
+  "feature_keys": [
+    "packet_size",
+    "src_port",
+    "dst_port",
+    "protocol",
+    "ttl",
+    "window_size",
+    "flags",
+    "payload_len"
+  ],
+  "active_feature_keys": [
+    "packet_size",
+    "dst_port",
+    "protocol",
+    "window_size",
+    "flags",
+    "payload_len"
+  ],
+  "sample_rate": 0.01,
+  "sample_size": null,
+  "eval_mode": "cross_day",
+  "benign_only": true,
+  "feature_drift": {
+    "packet_size": {
+      "Thursday-22-02-2018": {
+        "mean": 92.2265119823124,
+        "std": 124.81561416855898,
+        "median": 72.0909090909
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 88.2275235305748,
+        "std": 88.47445482679282,
+        "median": 34.66666667
+      }
+    },
+    "packet_size_std": {
+      "Thursday-22-02-2018": {
+        "mean": 113.3042965466853,
+        "std": 161.81090476503326,
+        "median": 33.4110760078
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 165.91122734889717,
+        "std": 166.3126366247859,
+        "median": 0.0
+      }
+    },
+    "dst_port": {
+      "Thursday-22-02-2018": {
+        "mean": 8905.28069339937,
+        "std": 18059.258950233358,
+        "median": 443.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 19858.938222094912,
+        "std": 27354.54859042965,
+        "median": 80.0
+      }
+    },
+    "protocol": {
+      "Thursday-22-02-2018": {
+        "mean": 9.104771883036479,
+        "std": 5.09227876983267,
+        "median": 6.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 6.029886374486775,
+        "std": 0.5810303380026919,
+        "median": 6.0
+      }
+    },
+    "window_size": {
+      "Thursday-22-02-2018": {
+        "mean": 8877.82474521383,
+        "std": 17281.970793369037,
+        "median": 288.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 49003.398739616154,
+        "std": 16590.49234684116,
+        "median": 32738.0
+      }
+    },
+    "payload_len_mean": {
+      "Thursday-22-02-2018": {
+        "mean": 419.39070387655966,
+        "std": 3065.3202469772223,
+        "median": 45.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 5337.177695025303,
+        "std": 137275.51065249514,
+        "median": 247.0
+      }
+    },
+    "flow_duration": {
+      "Thursday-22-02-2018": {
+        "mean": 18013291.641108677,
+        "std": 35779985.94263905,
+        "median": 80053.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 311821.3492790986,
+        "std": 5797799.666780369,
+        "median": 4453.0
+      }
+    },
+    "flow_pkts_per_sec": {
+      "Thursday-22-02-2018": {
+        "mean": 26396.04867775503,
+        "std": 200895.50292239524,
+        "median": 48.9703973948
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 1916.7682428309647,
+        "std": 4681.643745716941,
+        "median": 823.3841087
+      }
+    },
+    "flow_bytes_per_sec": {
+      "Thursday-22-02-2018": {
+        "mean": 251594.6072825061,
+        "std": 3173851.3573542894,
+        "median": 791.1690464529
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 263338.20531354396,
+        "std": 400017.9018322819,
+        "median": 18886.72494
+      }
+    },
+    "flag_syn": {
+      "Thursday-22-02-2018": {
+        "mean": 0.035908181731593485,
+        "std": 0.18606123781251252,
+        "median": 0.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 0.0,
+        "std": 0.0,
+        "median": 0.0
+      }
+    },
+    "flag_ack": {
+      "Thursday-22-02-2018": {
+        "mean": 0.3127916944470902,
+        "std": 0.4636302948816097,
+        "median": 0.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 0.498042585696553,
+        "std": 0.49999616851456435,
+        "median": 0.0
+      }
+    },
+    "flag_rst": {
+      "Thursday-22-02-2018": {
+        "mean": 0.12086865415753881,
+        "std": 0.32597457354782156,
+        "median": 0.0
+      },
+      "Wednesday-21-02-2018": {
+        "mean": 0.49880645469302015,
+        "std": 0.49999857544757087,
+        "median": 0.0
+      }
+    }
+  },
+  "metrics": {
+    "model_path": "model/guardflow_phase3.pkl",
+    "model_sha256": "ad6a031e1cc8dca59e1f25be0c936aa3aa94e3d513117d268ca8aa108e7f5247",
+    "active_feature_keys": [
+      "packet_size",
+      "dst_port",
+      "protocol",
+      "window_size",
+      "flags",
+      "payload_len"
+    ],
+    "eval_mode": "cross_day",
+    "benign_only": true,
+    "best_params": {
+      "contamination": 0.005,
+      "n_estimators": 100,
+      "used_default": true
+    },
+    "sweep": {
+      "trials": [
+        {
+          "contamination": 0.002,
+          "n_estimators": 100,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.002,
+          "n_estimators": 200,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.002,
+          "n_estimators": 300,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.005,
+          "n_estimators": 100,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.005,
+          "n_estimators": 200,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.005,
+          "n_estimators": 300,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.01,
+          "n_estimators": 100,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.01,
+          "n_estimators": 200,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        },
+        {
+          "contamination": 0.01,
+          "n_estimators": 300,
+          "validation_roc_auc": null,
+          "validation_average_precision": null
+        }
+      ],
+      "validation_available": false
+    },
+    "cross_day_matrix": {
+      "Thursday-22-02-2018->Wednesday-21-02-2018": {
+        "roc_auc": 0.003559597888338712,
+        "average_precision": 0.4675402009743413
+      },
+      "Wednesday-21-02-2018->Thursday-22-02-2018": {
+        "roc_auc": 0.4877167905469792,
+        "average_precision": 0.0006266750204734406
+      }
+    },
+    "supervised_baseline": {
+      "roc_auc": 0.99978971057757,
+      "average_precision": 0.9998880876362201
+    },
+    "roc_auc": 0.32702496664760816,
+    "average_precision": 0.000504903592320213
+  }
+}
