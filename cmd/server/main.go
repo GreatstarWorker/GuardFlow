@@ -78,9 +78,6 @@ func main() {
 
 	server := api.NewServer(stateMgr, summaryTracker, hub)
 	server.RegisterStart(func() error {
-		if stateMgr.Status() == model.StatusRunning {
-			return nil
-		}
 		control.Resume()
 		go func() {
 			if err := collector.Run(ctx); err != nil {
