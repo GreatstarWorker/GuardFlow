@@ -14,7 +14,12 @@ keep_sudo_alive() {
 }
 keep_sudo_alive &
 SUDO_KEEP_ALIVE_PID=$!
+SHUTDOWN_CALLED=0
 graceful_shutdown() {
+  if [[ "${SHUTDOWN_CALLED}" == "1" ]]; then
+    return
+  fi
+  SHUTDOWN_CALLED=1
   echo "正在关闭所有服务..."
   [[ -n "${FRONTEND_PID:-}" ]] && kill "${FRONTEND_PID}" >/dev/null 2>&1
   [[ -n "${PYTHON_PID:-}" ]]   && kill "${PYTHON_PID}"   >/dev/null 2>&1
