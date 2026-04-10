@@ -5,4 +5,4 @@
 | 1 | 扫描开启后无流量写入，底层网卡监听协程未启动 | 2026-04-10 | fix/bug-1-start-collector | 已修复 | [查看](./TASKS/缺陷修复-(UID: 1)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 1)/plan.md) |
 | 2 | 启动脚本备份日志时权限被拒绝 | 2026-04-10 | fix/bug-2-permission-denied-in-start-sh | 已修复 | [查看](./TASKS/缺陷修复-(UID: 2)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 2)/plan.md) |
 | 3 | Python 消费者 wakeup() 异常导致关闭报错 | 2026-04-10 | fix/bug-3-python-consumer-wakeup | 已修复 | [查看](./TASKS/缺陷修复-(UID: 3)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 3)/plan.md) |
-| 4 | Shell 脚本双重触发退出逻辑导致重复关闭 | 2026-04-10 | fix/bug-4-shell-double-shutdown | 待修复 | [查看](./TASKS/缺陷修复-(UID: 4)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 4)/plan.md) |
+| 4 | Shell 脚本双重触发退出逻辑导致重复关闭 | 2026-04-10 | fix/bug-4-shell-double-shutdown | 已修复 | [查看](./TASKS/缺陷修复-(UID: 4)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 4)/plan.md) |
