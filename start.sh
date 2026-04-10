@@ -25,6 +25,8 @@ graceful_shutdown() {
   [[ -n "${PYTHON_PID:-}" ]]   && kill "${PYTHON_PID}"   >/dev/null 2>&1
   [[ -n "${GO_PID:-}" ]]       && kill "${GO_PID}"        >/dev/null 2>&1
   kill "${SUDO_KEEP_ALIVE_PID}" >/dev/null 2>&1
+  wait "${FRONTEND_PID}" "${PYTHON_PID}" "${GO_PID}" 2>/dev/null || true
+  echo "所有服务已成功关闭。"
 }
 trap graceful_shutdown EXIT INT TERM
 
