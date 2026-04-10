@@ -174,7 +174,9 @@ func buildRecords(packet gopacket.Packet) (*model.RawPacket, *model.FlowRecord) 
 		}
 		return raw, flow
 	}
-	ip, _ = packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
+	if ip == nil {
+		return nil, nil
+	}
 
 	protocol := "UNKNOWN"
 	size := len(packet.Data())
