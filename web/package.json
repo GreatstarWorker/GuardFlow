@@ -1,0 +1,31 @@
+{
+  "name": "guardflow-web",
+  "version": "0.1.0",
+  "description": "GuardFlow 前端界面 - 实时网络流量异常检测系统",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc && vite build",
+    "preview": "vite preview",
+    "type-check": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "vue": "^3.4.21"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.0.4",
+    "terser": "^5.46.1",
+    "typescript": "^5.4.2",
+    "vite": "^5.1.6",
+    "vue-tsc": "^2.0.6"
+  },
+  "keywords": [
+    "guardflow",
+    "network-security",
+    "anomaly-detection",
+    "vue3",
+    "typescript"
+  ],
+  "author": "GreatstarWorker",
+  "license": "MIT"
+}

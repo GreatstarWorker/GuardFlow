@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/gopacket"
@@ -71,12 +72,14 @@ func (h *pcapHandle) Close() error {
 }
 
 func (c *Collector) Run(ctx context.Context) error {
+	log.Printf("opening capture device: %s", c.device)
 	handle, err := c.capture.OpenLive(c.device, 1600, true, pcap.BlockForever)
 	if err != nil {
 		return fmt.Errorf("open capture device: %w", err)
 	}
+	log.Printf("capture device %s opened successfully", c.device)
 	defer func() {
-		_ = handle.Close()
+			_ = handle.Close()
 	}()
 
 	for {
@@ -106,11 +109,72 @@ func (c *Collector) Run(ctx context.Context) error {
 }
 
 func buildRecords(packet gopacket.Packet) (*model.RawPacket, *model.FlowRecord) {
-	ipLayer := packet.Layer(layers.LayerTypeIPv4)
-	if ipLayer == nil {
-		return nil, nil
+	var ip *layers.IPv4
+	if v4Layer := packet.Layer(layers.LayerTypeIPv4); v4Layer != nil {
+		ip, _ = v4Layer.(*layers.IPv4)
+	} else if v6Layer := packet.Layer(layers.LayerTypeIPv6); v6Layer != nil {
+		// Convert IPv6 to IPv4-like representation for downstream compatibility
+		v6, _ := v6Layer.(*layers.IPv6)
+		srcIP := v6.SrcIP.String()
+		dstIP := v6.DstIP.String()
+		// Map IPv6 extension headers (TCP/UDP over IPv6)
+		protocol := "UNKNOWN"
+		size := len(packet.Data())
+		srcPort := float64(0)
+		dstPort := float64(0)
+		windowSize := float64(0)
+		flagValue := float64(0)
+		if tcpLayer := packet.Layer(layers.LayerTypeTCP); tcpLayer != nil {
+			protocol = "TCP"
+			tcp, _ := tcpLayer.(*layers.TCP)
+			srcPort = float64(tcp.SrcPort)
+			dstPort = float64(tcp.DstPort)
+			windowSize = float64(tcp.Window)
+			flagValue = float64(tcpFlags(tcp))
+		} else if udpLayer := packet.Layer(layers.LayerTypeUDP); udpLayer != nil {
+			protocol = "UDP"
+			udp, _ := udpLayer.(*layers.UDP)
+			srcPort = float64(udp.SrcPort)
+			dstPort = float64(udp.DstPort)
+		}
+		payloadLen := 0
+		if appLayer := packet.ApplicationLayer(); appLayer != nil {
+			payloadLen = len(appLayer.Payload())
+		}
+		features := map[string]float64{
+			"packet_size": float64(size),
+			"protocol":    protocolCode(protocol),
+			"ttl":         float64(v6.HopLimit),
+			"payload_len": float64(payloadLen),
+			"src_port":    srcPort,
+			"dst_port":    dstPort,
+			"window_size": windowSize,
+			"flags":       flagValue,
+		}
+		flowFeatures := make(map[string]float64, len(features))
+		for key, value := range features {
+			flowFeatures[key] = value
+		}
+		ts := time.Now().UTC()
+		raw := &model.RawPacket{
+			Timestamp: ts,
+			SrcIP:     srcIP,
+			DstIP:     dstIP,
+			Protocol:  protocol,
+			Size:      size,
+			Features:  features,
+		}
+		flow := &model.FlowRecord{
+			Timestamp: ts,
+			SrcIP:     srcIP,
+			DstIP:     dstIP,
+			Protocol:  protocol,
+			Size:      size,
+			Features:  flowFeatures,
+		}
+		return raw, flow
 	}
-	ip, _ := ipLayer.(*layers.IPv4)
+	ip, _ = packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
 
 	protocol := "UNKNOWN"
 	size := len(packet.Data())

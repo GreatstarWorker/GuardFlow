@@ -16,8 +16,8 @@ import (
 	"github.com/GreatstarWorker/GuardFlow/internal/kafka"
 	"github.com/GreatstarWorker/GuardFlow/internal/model"
 	"github.com/GreatstarWorker/GuardFlow/internal/state"
-	"github.com/GreatstarWorker/GuardFlow/internal/summary"
 	"github.com/GreatstarWorker/GuardFlow/internal/stream"
+	"github.com/GreatstarWorker/GuardFlow/internal/summary"
 )
 
 const (
