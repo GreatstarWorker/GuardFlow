@@ -372,7 +372,6 @@ def main() -> None:
 
     def handle_shutdown(_sig: int, _frame: Any) -> None:
         stop_signal.set()
-        consumer.wakeup()
 
     signal.signal(signal.SIGINT, handle_shutdown)
     signal.signal(signal.SIGTERM, handle_shutdown)
