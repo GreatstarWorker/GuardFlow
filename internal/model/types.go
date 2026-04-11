@@ -11,21 +11,30 @@ const (
 )
 
 type RawPacket struct {
-	Timestamp time.Time         `json:"ts"`
-	SrcIP     string            `json:"src_ip"`
-	DstIP     string            `json:"dst_ip"`
-	Protocol  string            `json:"protocol"`
-	Size      int               `json:"size"`
+	Timestamp time.Time          `json:"ts"`
+	SrcIP     string             `json:"src_ip"`
+	DstIP     string             `json:"dst_ip"`
+	SrcPort   uint16             `json:"src_port"`
+	DstPort   uint16             `json:"dst_port"`
+	Protocol  string             `json:"protocol"`
+	Size      int                `json:"size"`
 	Features  map[string]float64 `json:"features"`
 }
 
 type FlowRecord struct {
-	Timestamp time.Time         `json:"ts"`
-	SrcIP     string            `json:"src_ip"`
-	DstIP     string            `json:"dst_ip"`
-	Protocol  string            `json:"protocol"`
-	Size      int               `json:"size"`
-	Features  map[string]float64 `json:"features"`
+	ID          string             `json:"id"`
+	Timestamp   time.Time          `json:"ts"`
+	StartTime   time.Time          `json:"start_time"`
+	EndTime     time.Time          `json:"end_time"`
+	SrcIP       string             `json:"src_ip"`
+	DstIP       string             `json:"dst_ip"`
+	SrcPort     uint16             `json:"src_port"`
+	DstPort     uint16             `json:"dst_port"`
+	Protocol    string             `json:"protocol"`
+	PacketCount int                `json:"packet_count"`
+	ByteCount   int                `json:"byte_count"`
+	Size        int                `json:"size"`
+	Features    map[string]float64 `json:"features"`
 }
 
 type InferResult struct {
