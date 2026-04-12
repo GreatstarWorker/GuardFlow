@@ -216,7 +216,7 @@ def _fit_engine1_for_holdout(
         random_state,
     )
     scaler = IdentityScaler()
-    model = _fit_tree_model_for_algorithm(algorithm, features, labels, random_state)
+    model = _fit_tree_model_for_algorithm(algorithm, features, labels, raw_labels, random_state)
     calibrator: SigmoidCalibrator | None = None
 
     if validation_paths:
@@ -350,9 +350,11 @@ def _evaluate_known_attacks(
     thresholds: dict[str, float],
 ) -> dict[str, float | None]:
     low_threshold = thresholds["engine1_low_threshold"]
+    high_threshold = thresholds.get("engine1_high_threshold", low_threshold)
     engine2_threshold = thresholds["engine2_anomaly_threshold"]
 
     known_engine1_detected = known_engine1_scores >= low_threshold
+    known_engine1_blocked = known_engine1_scores >= high_threshold
     known_routed_mask = ~known_engine1_detected
     known_engine2_detected = (
         known_engine2_scores[known_routed_mask] > engine2_threshold if known_routed_mask.any() else np.array([], dtype=bool)
@@ -362,6 +364,7 @@ def _evaluate_known_attacks(
     ) if known_engine1_scores.size else None
 
     benign_engine1_alert = benign_engine1_scores >= low_threshold
+    benign_engine1_block = benign_engine1_scores >= high_threshold
     benign_routed_mask = ~benign_engine1_alert
     benign_engine2_alert = (
         benign_engine2_scores[benign_routed_mask] > engine2_threshold if benign_routed_mask.any() else np.array([], dtype=bool)
@@ -371,6 +374,22 @@ def _evaluate_known_attacks(
     ) if benign_engine1_scores.size else 0.0
 
     return {
+        "engine1_block_fpr": float(np.mean(benign_engine1_block)) if benign_engine1_scores.size else 0.0,
+        "engine1_alert_fpr": float(np.mean(benign_engine1_alert)) if benign_engine1_scores.size else 0.0,
+        "engine1_known_attack_block_fnr": (
+            float(np.mean(~known_engine1_blocked)) if known_engine1_scores.size else None
+        ),
+        "engine1_known_attack_alert_fnr": (
+            float(np.mean(~known_engine1_detected)) if known_engine1_scores.size else None
+        ),
+        "engine2_routed_known_attack_detection_rate": (
+            float(np.mean(known_engine2_detected)) if known_routed_mask.any() else None
+        ),
+        "engine2_routed_benign_alert_rate": (
+            float(np.mean(benign_engine2_alert)) if benign_routed_mask.any() else 0.0
+        ),
+        "end_to_end_known_attack_fnr": (1.0 - known_detection_rate) if known_detection_rate is not None else None,
+        "end_to_end_alert_or_suspect_rate": system_fpr,
         "known_attack_fnr": (1.0 - known_detection_rate) if known_detection_rate is not None else None,
         "system_fpr_on_known_slice": system_fpr,
     }
@@ -504,12 +523,15 @@ def evaluate_loafo(args: argparse.Namespace) -> dict[str, Any]:
         "known_attack_fnr_mean": float(
             np.mean(
                 [
-                    report["known_attack_fnr"]
+                    report["end_to_end_known_attack_fnr"]
                     for report in split_reports
-                    if report["known_attack_fnr"] is not None
+                    if report["end_to_end_known_attack_fnr"] is not None
                 ]
             )
-        ) if any(report["known_attack_fnr"] is not None for report in split_reports) else None,
+        ) if any(report["end_to_end_known_attack_fnr"] is not None for report in split_reports) else None,
+        "end_to_end_alert_or_suspect_rate_mean": float(
+            np.mean([report["end_to_end_alert_or_suspect_rate"] for report in split_reports])
+        ),
         "thresholds": aggregated_thresholds,
         "meets_system_fpr_target": bool(
             np.max([report["system_fpr"] for report in split_reports]) <= args.target_fpr
