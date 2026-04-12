@@ -37,15 +37,33 @@ def _base_row(label: str, scale: float) -> dict[str, float | str]:
         "Pkt Len Std": 8.0 * scale,
         "Pkt Size Avg": 82.0 * scale,
         "Fwd Pkt Len Mean": 82.0 * scale,
+        "Fwd Pkt Len Max": 110.0 * scale,
+        "Fwd Pkt Len Min": 30.0 * scale,
         "Fwd Pkt Len Std": 5.0 * scale,
         "Bwd Pkt Len Mean": 78.0 * scale,
+        "Bwd Pkt Len Max": 100.0 * scale,
+        "Bwd Pkt Len Min": 25.0 * scale,
         "Bwd Pkt Len Std": 4.0 * scale,
         "Flow IAT Min": 1.0 * scale,
         "Flow IAT Max": 10.0 * scale,
         "Flow IAT Mean": 5.0 * scale,
         "Flow IAT Std": 1.5 * scale,
         "Fwd IAT Mean": 4.0 * scale,
+        "Fwd IAT Max": 8.0 * scale,
+        "Fwd IAT Min": 1.0 * scale,
+        "Fwd IAT Std": 1.0 * scale,
         "Bwd IAT Mean": 6.0 * scale,
+        "Bwd IAT Max": 9.0 * scale,
+        "Bwd IAT Min": 2.0 * scale,
+        "Bwd IAT Std": 1.2 * scale,
+        "Active Mean": 10.0 * scale,
+        "Active Max": 12.0 * scale,
+        "Active Min": 8.0 * scale,
+        "Active Std": 1.5 * scale,
+        "Idle Mean": 20.0 * scale,
+        "Idle Max": 24.0 * scale,
+        "Idle Min": 16.0 * scale,
+        "Idle Std": 2.0 * scale,
         "SYN Flag Cnt": 1.0 * scale,
         "FIN Flag Cnt": 0.0,
         "RST Flag Cnt": 0.0,
@@ -60,7 +78,9 @@ def _base_row(label: str, scale: float) -> dict[str, float | str]:
         "Fwd Pkts/s": 1.0 * scale,
         "Bwd Pkts/s": 1.0 * scale,
         "Subflow Fwd Pkts": 10.0 * scale,
+        "Subflow Fwd Byts": 900.0 * scale,
         "Subflow Bwd Pkts": 8.0 * scale,
+        "Subflow Bwd Byts": 800.0 * scale,
         "Protocol": 6.0,
         "Dst Port": 443.0,
         "Init Fwd Win Byts": 1024.0,
@@ -154,6 +174,10 @@ def test_evaluate_loafo_generates_report_and_updates_bundle(tmp_path: Path):
     assert report["summary"]["split_count"] == 2
     assert len(report["splits"]) == 2
     assert report["summary"]["thresholds"]["engine1_low_threshold"] <= report["summary"]["thresholds"]["engine1_high_threshold"]
+    assert "end_to_end_alert_or_suspect_rate_mean" in report["summary"]
+    assert "engine1_block_fpr" in report["splits"][0]
+    assert "engine1_known_attack_block_fnr" in report["splits"][0]
+    assert "end_to_end_known_attack_fnr" in report["splits"][0]
     assert "bundle_sha256" in report
     written = json.loads(report_path.read_text(encoding="utf-8"))
     assert written["summary"]["split_count"] == 2

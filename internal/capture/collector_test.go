@@ -454,6 +454,87 @@ func TestCollectorRunIdleTimeoutFlush(t *testing.T) {
 	}
 }
 
+func TestUpsertSessionTracksActiveAndIdleStats(t *testing.T) {
+	sessions := make(map[flowKey]*flowSession)
+	base := time.Date(2026, 4, 12, 8, 0, 0, 0, time.UTC)
+	idleThreshold := 5 * time.Second
+
+	first := packetMeta{
+		timestamp:  base,
+		srcIP:      "10.7.0.1",
+		dstIP:      "10.7.0.2",
+		srcPort:    34567,
+		dstPort:    443,
+		protocol:   "TCP",
+		size:       100,
+		windowSize: 2048,
+		syn:        true,
+	}
+	second := packetMeta{
+		timestamp:  base.Add(2 * time.Second),
+		srcIP:      "10.7.0.1",
+		dstIP:      "10.7.0.2",
+		srcPort:    34567,
+		dstPort:    443,
+		protocol:   "TCP",
+		size:       120,
+		windowSize: 2048,
+		ack:        true,
+	}
+	third := packetMeta{
+		timestamp:  base.Add(8 * time.Second),
+		srcIP:      "10.7.0.1",
+		dstIP:      "10.7.0.2",
+		srcPort:    34567,
+		dstPort:    443,
+		protocol:   "TCP",
+		size:       140,
+		windowSize: 2048,
+		ack:        true,
+	}
+
+	if _, completed := upsertSession(sessions, first, idleThreshold); completed {
+		t.Fatal("did not expect flow completion for first packet")
+	}
+	if _, completed := upsertSession(sessions, second, idleThreshold); completed {
+		t.Fatal("did not expect flow completion for second packet")
+	}
+	flow, completed := upsertSession(sessions, packetMeta{
+		timestamp:  third.timestamp,
+		srcIP:      third.srcIP,
+		dstIP:      third.dstIP,
+		srcPort:    third.srcPort,
+		dstPort:    third.dstPort,
+		protocol:   third.protocol,
+		size:       third.size,
+		windowSize: third.windowSize,
+		fin:        true,
+		ack:        true,
+	}, idleThreshold)
+	if !completed {
+		t.Fatal("expected FIN packet to complete flow")
+	}
+
+	if got := flow.Features["active_mean"]; got != 1000 {
+		t.Fatalf("expected active_mean 1000ms, got %v", got)
+	}
+	if got := flow.Features["active_max"]; got != 2000 {
+		t.Fatalf("expected active_max 2000ms, got %v", got)
+	}
+	if got := flow.Features["active_min"]; got != 0 {
+		t.Fatalf("expected active_min 0ms, got %v", got)
+	}
+	if got := flow.Features["idle_mean"]; got != 6000 {
+		t.Fatalf("expected idle_mean 6000ms, got %v", got)
+	}
+	if got := flow.Features["idle_max"]; got != 6000 {
+		t.Fatalf("expected idle_max 6000ms, got %v", got)
+	}
+	if got := flow.Features["idle_min"]; got != 6000 {
+		t.Fatalf("expected idle_min 6000ms, got %v", got)
+	}
+}
+
 func TestNewPcapCapture(t *testing.T) {
 	if NewPcapCapture() == nil {
 		t.Fatal("expected non-nil capture")

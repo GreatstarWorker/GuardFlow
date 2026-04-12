@@ -42,15 +42,33 @@ SOURCE_FEATURE_MAP = {
     "packet_len_std": "Pkt Len Std",
     "pkt_size_avg": "Pkt Size Avg",
     "fwd_pkt_len_mean": "Fwd Pkt Len Mean",
+    "fwd_pkt_len_max": "Fwd Pkt Len Max",
+    "fwd_pkt_len_min": "Fwd Pkt Len Min",
     "fwd_pkt_len_std": "Fwd Pkt Len Std",
     "bwd_pkt_len_mean": "Bwd Pkt Len Mean",
+    "bwd_pkt_len_max": "Bwd Pkt Len Max",
+    "bwd_pkt_len_min": "Bwd Pkt Len Min",
     "bwd_pkt_len_std": "Bwd Pkt Len Std",
     "flow_iat_min": "Flow IAT Min",
     "flow_iat_max": "Flow IAT Max",
     "flow_iat_mean": "Flow IAT Mean",
     "flow_iat_std": "Flow IAT Std",
     "fwd_iat_mean": "Fwd IAT Mean",
+    "fwd_iat_max": "Fwd IAT Max",
+    "fwd_iat_min": "Fwd IAT Min",
+    "fwd_iat_std": "Fwd IAT Std",
     "bwd_iat_mean": "Bwd IAT Mean",
+    "bwd_iat_max": "Bwd IAT Max",
+    "bwd_iat_min": "Bwd IAT Min",
+    "bwd_iat_std": "Bwd IAT Std",
+    "active_mean": "Active Mean",
+    "active_max": "Active Max",
+    "active_min": "Active Min",
+    "active_std": "Active Std",
+    "idle_mean": "Idle Mean",
+    "idle_max": "Idle Max",
+    "idle_min": "Idle Min",
+    "idle_std": "Idle Std",
     "syn_flag_count": "SYN Flag Cnt",
     "fin_flag_count": "FIN Flag Cnt",
     "rst_flag_count": "RST Flag Cnt",
@@ -65,7 +83,9 @@ SOURCE_FEATURE_MAP = {
     "fwd_pkts_per_sec": "Fwd Pkts/s",
     "bwd_pkts_per_sec": "Bwd Pkts/s",
     "subflow_fwd_pkts": "Subflow Fwd Pkts",
+    "subflow_fwd_bytes": "Subflow Fwd Byts",
     "subflow_bwd_pkts": "Subflow Bwd Pkts",
+    "subflow_bwd_bytes": "Subflow Bwd Byts",
     "protocol": "Protocol",
     "dst_port": "Dst Port",
     "init_fwd_win_bytes": "Init Fwd Win Byts",
@@ -86,15 +106,33 @@ FEATURE_KEYS = [
     "packet_len_std",
     "pkt_size_avg",
     "fwd_pkt_len_mean",
+    "fwd_pkt_len_max",
+    "fwd_pkt_len_min",
     "fwd_pkt_len_std",
     "bwd_pkt_len_mean",
+    "bwd_pkt_len_max",
+    "bwd_pkt_len_min",
     "bwd_pkt_len_std",
     "flow_iat_min",
     "flow_iat_max",
     "flow_iat_mean",
     "flow_iat_std",
     "fwd_iat_mean",
+    "fwd_iat_max",
+    "fwd_iat_min",
+    "fwd_iat_std",
     "bwd_iat_mean",
+    "bwd_iat_max",
+    "bwd_iat_min",
+    "bwd_iat_std",
+    "active_mean",
+    "active_max",
+    "active_min",
+    "active_std",
+    "idle_mean",
+    "idle_max",
+    "idle_min",
+    "idle_std",
     "syn_flag_count",
     "fin_flag_count",
     "rst_flag_count",
@@ -109,7 +147,9 @@ FEATURE_KEYS = [
     "fwd_pkts_per_sec",
     "bwd_pkts_per_sec",
     "subflow_fwd_pkts",
+    "subflow_fwd_bytes",
     "subflow_bwd_pkts",
+    "subflow_bwd_bytes",
     "protocol",
     "dst_port",
     "init_fwd_win_bytes",
@@ -390,6 +430,9 @@ def _train_model(
     random_state: int,
     family_counts: Counter[str],
     balance_attack_families: bool,
+    attack_weighting_strategy: str = "none",
+    target_attack_family: str = "Infilteration",
+    target_attack_family_weight: float = 1.0,
 ) -> SGDClassifier:
     model = SGDClassifier(
         loss="log_loss",
@@ -403,14 +446,6 @@ def _train_model(
         0: total / max(class_counts[0] * 2, 1),
         1: total / max(class_counts[1] * 2, 1),
     }
-    attack_total = sum(family_counts.values())
-    attack_family_count = max(len(family_counts), 1)
-    family_weights = {}
-    if balance_attack_families:
-        family_weights = {
-            family: attack_total / max(count * attack_family_count, 1)
-            for family, count in family_counts.items()
-        }
     classes = np.array([0, 1], dtype=np.int64)
 
     for epoch in range(epochs):
@@ -418,14 +453,73 @@ def _train_model(
         for features, labels, raw_labels in _iter_dataset_chunks_with_raw_labels(paths, label_column, chunksize):
             scaled = scaler.transform(features)
             sample_weight = np.where(labels == 1, class_weights[1], class_weights[0]).astype(np.float64)
-            if family_weights:
-                attack_mask = labels == 1
-                sample_weight[attack_mask] *= np.array(
-                    [family_weights.get(label, 1.0) for label in raw_labels[attack_mask]],
-                    dtype=np.float64,
-                )
+            sample_weight *= _build_attack_sample_weight_multipliers(
+                labels,
+                raw_labels,
+                family_counts,
+                balance_attack_families=balance_attack_families,
+                attack_weighting_strategy=attack_weighting_strategy,
+                target_attack_family=target_attack_family,
+                target_attack_family_weight=target_attack_family_weight,
+            )
             model.partial_fit(scaled, labels, classes=classes, sample_weight=sample_weight)
     return model
+
+
+def _resolve_attack_weighting_strategy(
+    balance_attack_families: bool,
+    attack_weighting_strategy: str | None,
+) -> str:
+    if attack_weighting_strategy:
+        return attack_weighting_strategy
+    if balance_attack_families:
+        return "family_balance"
+    return "none"
+
+
+def _build_attack_sample_weight_multipliers(
+    labels: np.ndarray,
+    raw_labels: np.ndarray,
+    family_counts: Counter[str] | None,
+    *,
+    balance_attack_families: bool,
+    attack_weighting_strategy: str | None,
+    target_attack_family: str,
+    target_attack_family_weight: float,
+) -> np.ndarray:
+    strategy = _resolve_attack_weighting_strategy(balance_attack_families, attack_weighting_strategy)
+    multipliers = np.ones(labels.shape[0], dtype=np.float64)
+    attack_mask = labels == 1
+    if not attack_mask.any():
+        return multipliers
+
+    if strategy == "none":
+        return multipliers
+
+    if strategy == "family_balance":
+        if not family_counts:
+            return multipliers
+        attack_total = sum(family_counts.values())
+        attack_family_count = max(len(family_counts), 1)
+        if attack_total <= 0:
+            return multipliers
+        family_weight_map = {
+            family: attack_total / max(count * attack_family_count, 1)
+            for family, count in family_counts.items()
+        }
+        multipliers[attack_mask] = np.array(
+            [family_weight_map.get(str(label), 1.0) for label in raw_labels[attack_mask]],
+            dtype=np.float64,
+        )
+        return multipliers
+
+    if strategy == "target_family_boost":
+        boost = max(float(target_attack_family_weight), 1.0)
+        target_mask = attack_mask & (np.asarray(raw_labels, dtype=object) == str(target_attack_family))
+        multipliers[target_mask] = boost
+        return multipliers
+
+    raise ValueError(f"unsupported attack weighting strategy: {strategy}")
 
 
 def _sample_training_data(
@@ -576,8 +670,26 @@ def _fit_tree_model_for_algorithm(
     algorithm: str,
     features: np.ndarray,
     labels: np.ndarray,
+    raw_labels: np.ndarray,
     random_state: int,
+    family_counts: Counter[str] | None = None,
+    balance_attack_families: bool = False,
+    attack_weighting_strategy: str = "none",
+    target_attack_family: str = "Infilteration",
+    target_attack_family_weight: float = 1.0,
 ) -> Any:
+    sample_weight = _build_attack_sample_weight_multipliers(
+        labels,
+        raw_labels,
+        family_counts,
+        balance_attack_families=balance_attack_families,
+        attack_weighting_strategy=attack_weighting_strategy,
+        target_attack_family=target_attack_family,
+        target_attack_family_weight=target_attack_family_weight,
+    )
+    if np.allclose(sample_weight, 1.0):
+        sample_weight = None
+
     if algorithm == "xgboost":
         if XGBClassifier is None:
             raise RuntimeError("xgboost is not installed in the active environment")
@@ -620,7 +732,10 @@ def _fit_tree_model_for_algorithm(
     else:
         raise ValueError(f"unsupported tree algorithm: {algorithm}")
 
-    model.fit(features, labels)
+    if sample_weight is None:
+        model.fit(features, labels)
+    else:
+        model.fit(features, labels, sample_weight=sample_weight)
     return model
 
 
@@ -633,6 +748,10 @@ def _train_tree_model_with_validation(
     max_attack_family_rows: int,
     random_state: int,
     validation_paths: Sequence[Path] | None,
+    balance_attack_families: bool,
+    attack_weighting_strategy: str,
+    target_attack_family: str,
+    target_attack_family_weight: float,
 ) -> tuple[Any, IdentityScaler, SigmoidCalibrator, np.ndarray, Counter[str], np.ndarray, np.ndarray, np.ndarray]:
     features, labels, raw_labels, family_counts = _sample_tree_training_data(
         paths,
@@ -645,7 +764,18 @@ def _train_tree_model_with_validation(
     scaler = IdentityScaler()
 
     if validation_paths:
-        model = _fit_tree_model_for_algorithm(algorithm, features, labels, random_state)
+        model = _fit_tree_model_for_algorithm(
+            algorithm,
+            features,
+            labels,
+            raw_labels,
+            random_state,
+            family_counts=family_counts,
+            balance_attack_families=balance_attack_families,
+            attack_weighting_strategy=attack_weighting_strategy,
+            target_attack_family=target_attack_family,
+            target_attack_family_weight=target_attack_family_weight,
+        )
         validation_scores, validation_labels, validation_raw_labels = _collect_scores_labels_and_families(
             model,
             scaler,
@@ -680,7 +810,18 @@ def _train_tree_model_with_validation(
     y_val = labels[val_idx]
     raw_val = raw_labels[val_idx]
 
-    model = _fit_tree_model_for_algorithm(algorithm, x_train, y_train, random_state)
+    model = _fit_tree_model_for_algorithm(
+        algorithm,
+        x_train,
+        y_train,
+        raw_labels[train_idx],
+        random_state,
+        family_counts=Counter(raw_labels[train_idx][y_train == 1].tolist()),
+        balance_attack_families=balance_attack_families,
+        attack_weighting_strategy=attack_weighting_strategy,
+        target_attack_family=target_attack_family,
+        target_attack_family_weight=target_attack_family_weight,
+    )
     raw_val_scores = _predict_positive_scores(model, x_val)
     calibrator = _fit_sigmoid_calibrator(raw_val_scores, y_val, random_state)
     calibrated_val_scores = calibrator.transform(raw_val_scores)
@@ -696,6 +837,10 @@ def _train_xgboost_model(
     max_attack_family_rows: int,
     random_state: int,
     validation_paths: Sequence[Path] | None,
+    balance_attack_families: bool,
+    attack_weighting_strategy: str,
+    target_attack_family: str,
+    target_attack_family_weight: float,
 ) -> tuple[Any, IdentityScaler, SigmoidCalibrator, np.ndarray, Counter[str], np.ndarray, np.ndarray, np.ndarray]:
     return _train_tree_model_with_validation(
         "xgboost",
@@ -706,6 +851,10 @@ def _train_xgboost_model(
         max_attack_family_rows,
         random_state,
         validation_paths,
+        balance_attack_families,
+        attack_weighting_strategy,
+        target_attack_family,
+        target_attack_family_weight,
     )
 
 
@@ -717,6 +866,10 @@ def _train_lightgbm_model(
     max_attack_family_rows: int,
     random_state: int,
     validation_paths: Sequence[Path] | None,
+    balance_attack_families: bool,
+    attack_weighting_strategy: str,
+    target_attack_family: str,
+    target_attack_family_weight: float,
 ) -> tuple[Any, IdentityScaler, SigmoidCalibrator, np.ndarray, Counter[str], np.ndarray, np.ndarray, np.ndarray]:
     return _train_tree_model_with_validation(
         "lightgbm",
@@ -727,6 +880,10 @@ def _train_lightgbm_model(
         max_attack_family_rows,
         random_state,
         validation_paths,
+        balance_attack_families,
+        attack_weighting_strategy,
+        target_attack_family,
+        target_attack_family_weight,
     )
 
 
@@ -738,6 +895,10 @@ def _train_extra_trees_model(
     max_attack_family_rows: int,
     random_state: int,
     validation_paths: Sequence[Path] | None,
+    balance_attack_families: bool,
+    attack_weighting_strategy: str,
+    target_attack_family: str,
+    target_attack_family_weight: float,
 ) -> tuple[Any, IdentityScaler, SigmoidCalibrator, np.ndarray, Counter[str], np.ndarray, np.ndarray, np.ndarray]:
     return _train_tree_model_with_validation(
         "extra_trees",
@@ -748,6 +909,10 @@ def _train_extra_trees_model(
         max_attack_family_rows,
         random_state,
         validation_paths,
+        balance_attack_families,
+        attack_weighting_strategy,
+        target_attack_family,
+        target_attack_family_weight,
     )
 
 
@@ -816,6 +981,26 @@ def _collect_features_scores_labels_and_families(
     )
 
 
+def _collect_calibrated_scores_labels_and_families(
+    model: Any,
+    scaler: StandardScaler,
+    calibrator: Any | None,
+    paths: Sequence[Path],
+    label_column: str,
+    chunksize: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    scores, labels, raw_labels = _collect_scores_labels_and_families(
+        model,
+        scaler,
+        paths,
+        label_column,
+        chunksize,
+    )
+    if calibrator is not None:
+        scores = calibrator.transform(scores)
+    return scores, labels, raw_labels
+
+
 def _select_thresholds(
     scores: np.ndarray,
     labels: np.ndarray,
@@ -853,6 +1038,69 @@ def _select_thresholds(
         "engine1_low_threshold": low_threshold,
         "engine2_anomaly_threshold": 0.0,
     }
+
+
+def _select_high_threshold(
+    scores: np.ndarray,
+    labels: np.ndarray,
+    raw_labels: np.ndarray,
+    known_attack_families: set[str],
+    target_fpr: float,
+) -> float:
+    known_mask = (labels == 0) | ((labels == 1) & np.isin(raw_labels, list(known_attack_families)))
+    if np.unique(labels[known_mask]).size < 2:
+        known_mask = np.ones_like(labels, dtype=bool)
+    eval_scores = scores[known_mask]
+    eval_labels = labels[known_mask]
+    fpr, tpr, thresholds = roc_curve(eval_labels, eval_scores)
+    finite_mask = np.isfinite(thresholds)
+    viable = np.where((fpr <= target_fpr) & finite_mask)[0]
+    if viable.size == 0:
+        return 0.5
+    best_idx = viable[np.argmax(tpr[viable])]
+    return float(np.clip(thresholds[best_idx], 0.0, 1.0))
+
+
+def _select_low_threshold(
+    scores: np.ndarray,
+    labels: np.ndarray,
+    raw_labels: np.ndarray,
+    known_attack_families: set[str],
+    high_threshold: float,
+    target_known_alert_fnr: float,
+    max_low_threshold_benign_fpr: float,
+) -> float:
+    benign_mask = labels == 0
+    known_attack_mask = (labels == 1) & np.isin(raw_labels, list(known_attack_families))
+    if not benign_mask.any() or not known_attack_mask.any():
+        return max(0.05, min(high_threshold, high_threshold - 0.15))
+
+    candidates = np.unique(scores[np.isfinite(scores)])
+    candidates = candidates[candidates <= high_threshold]
+    if candidates.size == 0:
+        return max(0.05, min(high_threshold, high_threshold - 0.15))
+
+    best_viable: tuple[float, float, float] | None = None
+    best_fallback: tuple[float, float, float, float] | None = None
+    for threshold in np.sort(candidates)[::-1]:
+        benign_fpr = float(np.mean(scores[benign_mask] >= threshold))
+        known_alert_fnr = float(np.mean(scores[known_attack_mask] < threshold))
+        if known_alert_fnr <= target_known_alert_fnr and benign_fpr <= max_low_threshold_benign_fpr:
+            candidate = (benign_fpr, known_alert_fnr, float(threshold))
+            if best_viable is None or candidate < best_viable:
+                best_viable = candidate
+
+        penalty = max(0.0, known_alert_fnr - target_known_alert_fnr) * 10.0 + max(
+            0.0, benign_fpr - max_low_threshold_benign_fpr
+        )
+        fallback = (penalty, known_alert_fnr, benign_fpr, float(threshold))
+        if best_fallback is None or fallback < best_fallback:
+            best_fallback = fallback
+
+    if best_viable is not None:
+        return max(0.05, best_viable[2])
+    assert best_fallback is not None
+    return max(0.05, min(high_threshold, best_fallback[3]))
 
 
 def _sample_baseline_features(
@@ -964,6 +1212,54 @@ def _evaluate(
     return metrics
 
 
+def _evaluate_operating_metrics(
+    scores: np.ndarray,
+    labels: np.ndarray,
+    high_threshold: float,
+    low_threshold: float,
+    engine2_scores: np.ndarray | None = None,
+    engine2_threshold: float | None = None,
+) -> dict[str, Any]:
+    benign_mask = labels == 0
+    attack_mask = labels == 1
+    engine1_block_mask = scores >= high_threshold
+    engine1_alert_mask = scores >= low_threshold
+    engine1_suspect_mask = (~engine1_block_mask) & engine1_alert_mask
+    routed_mask = scores < low_threshold
+
+    if engine2_scores is None or engine2_threshold is None:
+        engine2_alert_mask = np.zeros_like(scores, dtype=bool)
+    else:
+        engine2_alert_mask = routed_mask & (engine2_scores > engine2_threshold)
+
+    final_alert_mask = engine1_alert_mask | engine2_alert_mask
+
+    metrics: dict[str, Any] = {
+        "engine1_block_fpr": float(np.mean(engine1_block_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "engine1_alert_fpr": float(np.mean(engine1_alert_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "engine1_suspect_rate": float(np.mean(engine1_suspect_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "engine1_routed_benign_rate": float(np.mean(routed_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "engine1_block_detection_rate": float(np.mean(engine1_block_mask[attack_mask])) if attack_mask.any() else None,
+        "engine1_alert_detection_rate": float(np.mean(engine1_alert_mask[attack_mask])) if attack_mask.any() else None,
+        "engine1_known_attack_block_fnr": float(np.mean(~engine1_block_mask[attack_mask])) if attack_mask.any() else None,
+        "engine1_known_attack_alert_fnr": float(np.mean(~engine1_alert_mask[attack_mask])) if attack_mask.any() else None,
+        "end_to_end_block_fpr": float(np.mean(engine1_block_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "end_to_end_alert_fpr": float(np.mean(final_alert_mask[benign_mask])) if benign_mask.any() else 0.0,
+        "end_to_end_known_attack_fnr": float(np.mean(~final_alert_mask[attack_mask])) if attack_mask.any() else None,
+        "engine2_routed_benign_alert_rate": (
+            float(np.mean(engine2_alert_mask[routed_mask & benign_mask])) if np.any(routed_mask & benign_mask) else 0.0
+        ),
+        "engine2_routed_attack_detection_rate": (
+            float(np.mean(engine2_alert_mask[routed_mask & attack_mask])) if np.any(routed_mask & attack_mask) else None
+        ),
+    }
+    metrics["engine2_routed_known_attack_detection_rate"] = metrics["engine2_routed_attack_detection_rate"]
+    metrics["end_to_end_alert_or_suspect_rate"] = metrics["end_to_end_alert_fpr"]
+    metrics["system_fpr"] = metrics["end_to_end_alert_fpr"]
+    metrics["known_attack_fnr"] = metrics["end_to_end_known_attack_fnr"]
+    return metrics
+
+
 def _evaluate_family_split(
     scores: np.ndarray,
     labels: np.ndarray,
@@ -971,23 +1267,55 @@ def _evaluate_family_split(
     train_attack_families: set[str],
     high_threshold: float,
     low_threshold: float,
+    engine2_scores: np.ndarray | None = None,
+    engine2_threshold: float | None = None,
 ) -> dict[str, Any]:
     benign_mask = labels == 0
     attack_mask = labels == 1
     known_attack_mask = attack_mask & np.isin(raw_labels, list(train_attack_families))
     unknown_attack_mask = attack_mask & ~np.isin(raw_labels, list(train_attack_families))
+    engine1_block_mask = scores >= high_threshold
+    engine1_alert_mask = scores >= low_threshold
+    routed_mask = scores < low_threshold
+    if engine2_scores is None or engine2_threshold is None:
+        engine2_alert_mask = np.zeros_like(scores, dtype=bool)
+    else:
+        engine2_alert_mask = routed_mask & (engine2_scores > engine2_threshold)
+    final_alert_mask = engine1_alert_mask | engine2_alert_mask
 
     metrics: dict[str, Any] = {}
-    metrics["system_fpr"] = float(np.mean(scores[benign_mask] >= low_threshold)) if benign_mask.any() else 0.0
-    metrics["known_attack_fnr"] = (
-        float(np.mean(scores[known_attack_mask] < low_threshold)) if known_attack_mask.any() else None
+    metrics["engine1_block_fpr"] = float(np.mean(engine1_block_mask[benign_mask])) if benign_mask.any() else 0.0
+    metrics["engine1_alert_fpr"] = float(np.mean(engine1_alert_mask[benign_mask])) if benign_mask.any() else 0.0
+    metrics["end_to_end_alert_fpr"] = float(np.mean(final_alert_mask[benign_mask])) if benign_mask.any() else 0.0
+    metrics["end_to_end_known_attack_fnr"] = (
+        float(np.mean(~final_alert_mask[known_attack_mask])) if known_attack_mask.any() else None
     )
-    metrics["known_attack_high_confidence_fnr"] = (
-        float(np.mean(scores[known_attack_mask] < high_threshold)) if known_attack_mask.any() else None
+    metrics["engine1_known_attack_block_fnr"] = (
+        float(np.mean(~engine1_block_mask[known_attack_mask])) if known_attack_mask.any() else None
+    )
+    metrics["engine1_known_attack_alert_fnr"] = (
+        float(np.mean(~engine1_alert_mask[known_attack_mask])) if known_attack_mask.any() else None
     )
     metrics["unknown_attack_detection_rate_at_high_threshold"] = (
-        float(np.mean(scores[unknown_attack_mask] >= high_threshold)) if unknown_attack_mask.any() else None
+        float(np.mean(engine1_block_mask[unknown_attack_mask])) if unknown_attack_mask.any() else None
     )
+    metrics["unknown_attack_alert_detection_rate"] = (
+        float(np.mean(final_alert_mask[unknown_attack_mask])) if unknown_attack_mask.any() else None
+    )
+    metrics["engine2_routed_known_attack_detection_rate"] = (
+        float(np.mean(engine2_alert_mask[routed_mask & known_attack_mask]))
+        if np.any(routed_mask & known_attack_mask)
+        else None
+    )
+    metrics["engine2_routed_unknown_attack_detection_rate"] = (
+        float(np.mean(engine2_alert_mask[routed_mask & unknown_attack_mask]))
+        if np.any(routed_mask & unknown_attack_mask)
+        else None
+    )
+    metrics["end_to_end_alert_or_suspect_rate"] = metrics["end_to_end_alert_fpr"]
+    metrics["known_attack_fnr"] = metrics["end_to_end_known_attack_fnr"]
+    metrics["known_attack_high_confidence_fnr"] = metrics["engine1_known_attack_block_fnr"]
+    metrics["known_attack_alert_fnr"] = metrics["engine1_known_attack_alert_fnr"]
     metrics["unknown_attack_family_count"] = int(np.unique(raw_labels[unknown_attack_mask]).size)
     metrics["known_attack_family_count"] = int(np.unique(raw_labels[known_attack_mask]).size)
     metrics["known_attack_families"] = sorted(np.unique(raw_labels[known_attack_mask]).tolist()) if known_attack_mask.any() else []
@@ -1015,6 +1343,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train GuardFlow engine1 supervised binary model")
     parser.add_argument("--train-data", nargs="+", required=True, help="CSV dataset paths for training")
     parser.add_argument("--validation-data", nargs="+", help="CSV dataset paths for calibration and threshold search")
+    parser.add_argument(
+        "--validation-high-data",
+        nargs="+",
+        help="Optional CSV dataset paths used only for engine1 high-threshold search",
+    )
+    parser.add_argument(
+        "--validation-low-data",
+        nargs="+",
+        help="Optional CSV dataset paths used only for engine1 low-threshold search",
+    )
     parser.add_argument("--test-data", nargs="+", required=True, help="CSV dataset paths for evaluation")
     parser.add_argument(
         "--baseline-data",
@@ -1037,16 +1375,91 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--random-state", type=int, default=42)
     parser.add_argument("--target-fpr", type=float, default=0.05)
+    parser.add_argument("--target-known-alert-fnr", type=float, default=0.03)
+    parser.add_argument("--max-low-threshold-benign-fpr", type=float, default=0.40)
     parser.add_argument("--balance-attack-families", action="store_true")
+    parser.add_argument(
+        "--attack-weighting-strategy",
+        choices=["none", "family_balance", "target_family_boost"],
+        help="Optional attack weighting strategy for supervised training",
+    )
+    parser.add_argument(
+        "--target-attack-family",
+        default="Infilteration",
+        help="Attack family used by target_family_boost weighting strategy",
+    )
+    parser.add_argument(
+        "--target-attack-family-weight",
+        type=float,
+        default=1.0,
+        help="Weight multiplier used by target_family_boost weighting strategy",
+    )
     parser.add_argument("--max-baseline-rows", type=int, default=250_000)
     return parser
 
 
+def _requires_explicit_validation(algorithm: str) -> bool:
+    return algorithm in {"extra_trees", "xgboost", "lightgbm"}
+
+
+def _resolve_validation_inputs(
+    args: argparse.Namespace,
+) -> tuple[list[Path] | None, list[Path] | None, list[Path] | None]:
+    validation_paths = [Path(path) for path in args.validation_data] if getattr(args, "validation_data", None) else None
+    validation_high_paths = (
+        [Path(path) for path in args.validation_high_data] if getattr(args, "validation_high_data", None) else None
+    )
+    validation_low_paths = (
+        [Path(path) for path in args.validation_low_data] if getattr(args, "validation_low_data", None) else None
+    )
+
+    calibration_paths = validation_paths
+    if calibration_paths is None and (validation_high_paths or validation_low_paths):
+        merged: list[Path] = []
+        seen: set[Path] = set()
+        for path in (validation_high_paths or []) + (validation_low_paths or []):
+            if path not in seen:
+                merged.append(path)
+                seen.add(path)
+        calibration_paths = merged or None
+
+    if validation_high_paths is None:
+        validation_high_paths = calibration_paths
+    if validation_low_paths is None:
+        validation_low_paths = calibration_paths
+    return calibration_paths, validation_high_paths, validation_low_paths
+
+
+def _describe_validation_inputs(
+    validation_paths: Sequence[Path] | None,
+    validation_high_paths: Sequence[Path] | None,
+    validation_low_paths: Sequence[Path] | None,
+) -> dict[str, Any]:
+    return {
+        "validation_mode": "split" if validation_high_paths is not None or validation_low_paths is not None else "shared",
+        "calibration_paths": [str(path) for path in validation_paths] if validation_paths is not None else [],
+        "validation_high_paths": [str(path) for path in validation_high_paths] if validation_high_paths is not None else [],
+        "validation_low_paths": [str(path) for path in validation_low_paths] if validation_low_paths is not None else [],
+    }
+
+
 def train(args: argparse.Namespace) -> dict:
     train_paths = [Path(path) for path in args.train_data]
-    validation_paths = [Path(path) for path in args.validation_data] if getattr(args, "validation_data", None) else None
+    validation_paths, validation_high_paths, validation_low_paths = _resolve_validation_inputs(args)
     test_paths = [Path(path) for path in args.test_data]
     baseline_paths = [Path(path) for path in args.baseline_data] if getattr(args, "baseline_data", None) else None
+    target_known_alert_fnr = float(getattr(args, "target_known_alert_fnr", 0.03))
+    max_low_threshold_benign_fpr = float(getattr(args, "max_low_threshold_benign_fpr", 0.40))
+    attack_weighting_strategy = _resolve_attack_weighting_strategy(
+        bool(getattr(args, "balance_attack_families", False)),
+        getattr(args, "attack_weighting_strategy", None),
+    )
+    target_attack_family = str(getattr(args, "target_attack_family", "Infilteration"))
+    target_attack_family_weight = float(getattr(args, "target_attack_family_weight", 1.0))
+    if validation_paths is None and _requires_explicit_validation(args.algorithm):
+        raise ValueError(
+            f"{args.algorithm} training requires validation data via --validation-data or the --validation-high-data/--validation-low-data pair"
+        )
     engine1_calibrator = None
     threshold_scores = None
     threshold_labels = None
@@ -1061,6 +1474,10 @@ def train(args: argparse.Namespace) -> dict:
             args.max_attack_family_rows,
             args.random_state,
             validation_paths,
+            args.balance_attack_families,
+            attack_weighting_strategy,
+            target_attack_family,
+            target_attack_family_weight,
         )
         algorithm_name = "sklearn.ensemble.ExtraTreesClassifier"
     elif args.algorithm == "xgboost":
@@ -1072,6 +1489,10 @@ def train(args: argparse.Namespace) -> dict:
             args.max_attack_family_rows,
             args.random_state,
             validation_paths,
+            args.balance_attack_families,
+            attack_weighting_strategy,
+            target_attack_family,
+            target_attack_family_weight,
         )
         algorithm_name = "xgboost.XGBClassifier"
     elif args.algorithm == "lightgbm":
@@ -1083,6 +1504,10 @@ def train(args: argparse.Namespace) -> dict:
             args.max_attack_family_rows,
             args.random_state,
             validation_paths,
+            args.balance_attack_families,
+            attack_weighting_strategy,
+            target_attack_family,
+            target_attack_family_weight,
         )
         algorithm_name = "lightgbm.LGBMClassifier"
     elif args.algorithm == "histgb":
@@ -1108,6 +1533,9 @@ def train(args: argparse.Namespace) -> dict:
             args.random_state,
             family_counts,
             args.balance_attack_families,
+            attack_weighting_strategy,
+            target_attack_family,
+            target_attack_family_weight,
         )
         algorithm_name = "sklearn.linear_model.SGDClassifier(loss=log_loss)"
 
@@ -1120,20 +1548,64 @@ def train(args: argparse.Namespace) -> dict:
     )
     if engine1_calibrator is not None:
         scores = engine1_calibrator.transform(scores)
+    use_split_validation = validation_high_paths is not None or validation_low_paths is not None
+    if use_split_validation:
+        high_threshold_scores, high_threshold_labels, high_threshold_raw_labels = _collect_calibrated_scores_labels_and_families(
+            model,
+            scaler,
+            engine1_calibrator,
+            validation_high_paths if validation_high_paths is not None else test_paths,
+            args.label_column,
+            args.chunksize,
+        )
+        low_threshold_scores, low_threshold_labels, low_threshold_raw_labels = _collect_calibrated_scores_labels_and_families(
+            model,
+            scaler,
+            engine1_calibrator,
+            validation_low_paths if validation_low_paths is not None else test_paths,
+            args.label_column,
+            args.chunksize,
+        )
+        high_threshold = _select_high_threshold(
+            high_threshold_scores,
+            high_threshold_labels,
+            high_threshold_raw_labels,
+            set(family_counts.keys()),
+            args.target_fpr,
+        )
+        low_threshold = _select_low_threshold(
+            low_threshold_scores,
+            low_threshold_labels,
+            low_threshold_raw_labels,
+            set(family_counts.keys()),
+            high_threshold,
+            target_known_alert_fnr,
+            max_low_threshold_benign_fpr,
+        )
+        thresholds = {
+            "engine1_high_threshold": high_threshold,
+            "engine1_low_threshold": low_threshold,
+            "engine2_anomaly_threshold": 0.0,
+        }
+    else:
+        if threshold_scores is None or threshold_labels is None or threshold_raw_labels is None:
+            threshold_scores = scores
+            threshold_labels = labels
+            threshold_raw_labels = raw_labels
+        thresholds = _select_thresholds(
+            threshold_scores,
+            threshold_labels,
+            threshold_raw_labels,
+            set(family_counts.keys()),
+            args.target_fpr,
+        )
     if threshold_scores is None or threshold_labels is None or threshold_raw_labels is None:
         threshold_scores = scores
         threshold_labels = labels
         threshold_raw_labels = raw_labels
-    thresholds = _select_thresholds(
-        threshold_scores,
-        threshold_labels,
-        threshold_raw_labels,
-        set(family_counts.keys()),
-        args.target_fpr,
-    )
-    thresholds["engine1_low_threshold"] = thresholds["engine1_high_threshold"]
     engine2_model = None
     engine2_scaler = None
+    engine2_scores = None
     engine2_train_rows = 0
     engine2_routed_eval_rows = 0
     engine2_eval_metrics: dict[str, Any] = {
@@ -1156,6 +1628,8 @@ def train(args: argparse.Namespace) -> dict:
                 engine2_scaler,
                 eval_features[routed_mask],
             )
+            engine2_scores = np.full(scores.shape[0], -np.inf, dtype=np.float64)
+            engine2_scores[routed_mask] = routed_scores
             engine2_threshold = _select_engine2_threshold(
                 routed_scores,
                 labels[routed_mask],
@@ -1186,6 +1660,14 @@ def train(args: argparse.Namespace) -> dict:
         thresholds["engine1_high_threshold"],
         thresholds["engine1_low_threshold"],
     )
+    operating_metrics = _evaluate_operating_metrics(
+        scores,
+        labels,
+        thresholds["engine1_high_threshold"],
+        thresholds["engine1_low_threshold"],
+        engine2_scores,
+        thresholds.get("engine2_anomaly_threshold") if engine2_model is not None else None,
+    )
     family_metrics = _evaluate_family_split(
         scores,
         labels,
@@ -1193,6 +1675,8 @@ def train(args: argparse.Namespace) -> dict:
         set(family_counts.keys()),
         thresholds["engine1_high_threshold"],
         thresholds["engine1_low_threshold"],
+        engine2_scores,
+        thresholds.get("engine2_anomaly_threshold") if engine2_model is not None else None,
     )
 
     bundle = ModelBundle(
@@ -1209,9 +1693,22 @@ def train(args: argparse.Namespace) -> dict:
             "algorithm": algorithm_name,
             "train_rows": int(class_counts.sum()),
             "train_class_distribution": {"0": int(class_counts[0]), "1": int(class_counts[1])},
+            "train_attack_family_distribution": {family: int(count) for family, count in sorted(family_counts.items())},
+            "training_config": {
+                "target_fpr": float(args.target_fpr),
+                "target_known_alert_fnr": target_known_alert_fnr,
+                "max_low_threshold_benign_fpr": max_low_threshold_benign_fpr,
+                "balance_attack_families": bool(args.balance_attack_families),
+                "attack_weighting_strategy": attack_weighting_strategy,
+                "target_attack_family": target_attack_family,
+                "target_attack_family_weight": target_attack_family_weight,
+                "baseline_enabled": bool(baseline_paths),
+                **_describe_validation_inputs(validation_paths, validation_high_paths, validation_low_paths),
+            },
             "engine2_train_rows": engine2_train_rows,
             "engine2_routed_eval_rows": engine2_routed_eval_rows,
             **metrics,
+            **operating_metrics,
             **family_metrics,
             **engine2_eval_metrics,
         },

@@ -11,15 +11,20 @@ Use the smallest command that matches the area you changed.
 - `cd web && npm run dev` starts the Vite frontend.
 - `cd web && npm run build` performs Vue type-checking and a production build.
 - `cd web && npm run type-check` validates TypeScript without building.
-- `python -m pytest python/tests` runs Python tests.
-- `python -m python.service.predictor --preflight` validates model path, hash, and Kafka-related config before startup.
+- `./.venv/bin/python -m pytest python/tests` runs Python tests.
+- `./.venv/bin/python -m python.service.predictor --preflight` validates model path, hash, and Kafka-related config before startup.
 - `./start.sh` launches the integrated Go, Python, and frontend stack.
+
+## Python Execution Rules
+- Use `python3` as the project-wide Python command name. Do not assume a `python` executable exists in the environment.
+- For project-local Python execution, prefer the repository virtual environment: `./.venv/bin/python ...`.
+- For Python tests, training, evaluation, and helper scripts, run them inside `./.venv` unless the user explicitly asks for a different interpreter.
 
 ## Coding Style & Naming Conventions
 Follow the language defaults already used in the repo: Go should stay `gofmt`-formatted with package-focused file names such as `manager.go` and `manager_test.go`. Vue and TypeScript use 2-space indentation, `PascalCase` for components (`ControlPanel.vue`), and `camelCase` for composables and helpers (`useDetectStream.ts`). Python uses 4-space indentation, snake_case modules, and `test_*.py` filenames. Keep comments short and only where behavior is not obvious.
 
 ## Testing Guidelines
-Add or update tests with each behavior change. Go tests sit beside the package they cover and use `TestXxx` names. Python tests live in `python/tests` and should focus on model-loading safety, training behavior, and inference edge cases. Prefer targeted runs while iterating, then finish with `go test ./...` and `python -m pytest python/tests`.
+Add or update tests with each behavior change. Go tests sit beside the package they cover and use `TestXxx` names. Python tests live in `python/tests` and should focus on model-loading safety, training behavior, and inference edge cases. Prefer targeted runs while iterating, then finish with `go test ./...` and `./.venv/bin/python -m pytest python/tests`.
 
 ## Commit & Pull Request Guidelines
 Recent history follows Conventional Commit prefixes: `feat:`, `fix:`, `test:`, and `chore:`. Keep the subject imperative and specific, for example `fix: harden model pickle trust boundary`. Pull requests should describe the change, list validation commands run, link the related task or issue, and include screenshots for frontend updates.

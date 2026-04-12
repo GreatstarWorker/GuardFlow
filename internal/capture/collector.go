@@ -97,11 +97,12 @@ type statsTracker struct {
 type flowSession struct {
 	key flowKey
 
-	startTime time.Time
-	lastSeen  time.Time
-	lastAny   time.Time
-	lastFwd   time.Time
-	lastBwd   time.Time
+	startTime   time.Time
+	lastSeen    time.Time
+	lastAny     time.Time
+	lastFwd     time.Time
+	lastBwd     time.Time
+	activeStart time.Time
 
 	originSrcIP   string
 	originDstIP   string
@@ -116,12 +117,14 @@ type flowSession struct {
 	fwdBytes     int
 	bwdBytes     int
 
-	packetLen statsTracker
-	fwdPktLen statsTracker
-	bwdPktLen statsTracker
-	flowIAT   statsTracker
-	fwdIAT    statsTracker
-	bwdIAT    statsTracker
+	packetLen   statsTracker
+	fwdPktLen   statsTracker
+	bwdPktLen   statsTracker
+	flowIAT     statsTracker
+	fwdIAT      statsTracker
+	bwdIAT      statsTracker
+	activeStats statsTracker
+	idleStats   statsTracker
 
 	synCount int
 	finCount int
@@ -217,7 +220,7 @@ func (c *Collector) Run(ctx context.Context) error {
 				return fmt.Errorf("publish raw packet: %w", err)
 			}
 
-			flow, completed := upsertSession(sessions, *meta)
+			flow, completed := upsertSession(sessions, *meta, c.idleTimeout)
 			if completed {
 				if err := c.publisher.PublishParsed(flow); err != nil {
 					return fmt.Errorf("publish parsed flow: %w", err)
@@ -380,7 +383,7 @@ func parsePacket(packet gopacket.Packet) *packetMeta {
 	return meta
 }
 
-func upsertSession(sessions map[flowKey]*flowSession, meta packetMeta) (model.FlowRecord, bool) {
+func upsertSession(sessions map[flowKey]*flowSession, meta packetMeta, idleTimeout time.Duration) (model.FlowRecord, bool) {
 	key := newFlowKey(meta.protocol, meta.srcIP, meta.srcPort, meta.dstIP, meta.dstPort)
 	session, ok := sessions[key]
 	if !ok {
@@ -388,6 +391,7 @@ func upsertSession(sessions map[flowKey]*flowSession, meta packetMeta) (model.Fl
 			key:           key,
 			startTime:     meta.timestamp,
 			lastSeen:      meta.timestamp,
+			activeStart:   meta.timestamp,
 			originSrcIP:   meta.srcIP,
 			originDstIP:   meta.dstIP,
 			originSrcPort: meta.srcPort,
@@ -402,7 +406,7 @@ func upsertSession(sessions map[flowKey]*flowSession, meta packetMeta) (model.Fl
 		meta.srcPort == session.originSrcPort &&
 		meta.dstPort == session.originDstPort
 
-	session.consume(meta, isForward)
+	session.consume(meta, isForward, idleTimeout)
 
 	if meta.fin || meta.rst {
 		flow := session.toFlowRecord()
@@ -412,7 +416,16 @@ func upsertSession(sessions map[flowKey]*flowSession, meta packetMeta) (model.Fl
 	return model.FlowRecord{}, false
 }
 
-func (s *flowSession) consume(meta packetMeta, isForward bool) {
+func (s *flowSession) consume(meta packetMeta, isForward bool, idleTimeout time.Duration) {
+	if !s.lastSeen.IsZero() && !s.activeStart.IsZero() {
+		gap := meta.timestamp.Sub(s.lastSeen)
+		if gap > idleTimeout {
+			s.activeStats.observe(durationMillisBetween(s.activeStart, s.lastSeen))
+			s.idleStats.observe(gap.Seconds() * 1000)
+			s.activeStart = meta.timestamp
+		}
+	}
+
 	s.totalPackets++
 	s.totalBytes += meta.size
 	s.packetLen.observe(float64(meta.size))
@@ -478,6 +491,10 @@ func (s *flowSession) toFlowRecord() model.FlowRecord {
 	if durationMillis < 0 {
 		durationMillis = 0
 	}
+	activeStats := s.activeStats
+	if !s.activeStart.IsZero() && !s.lastSeen.IsZero() {
+		activeStats.observe(durationMillisBetween(s.activeStart, s.lastSeen))
+	}
 
 	features := map[string]float64{
 		"flow_duration":      durationMillis,
@@ -494,9 +511,13 @@ func (s *flowSession) toFlowRecord() model.FlowRecord {
 		"packet_len_var":     s.packetLen.variance(),
 		"pkt_size_avg":       s.packetLen.mean(),
 		"fwd_pkt_len_mean":   s.fwdPktLen.mean(),
+		"fwd_pkt_len_max":    s.fwdPktLen.maxValue(),
+		"fwd_pkt_len_min":    s.fwdPktLen.minValue(),
 		"fwd_pkt_len_std":    s.fwdPktLen.stdDev(),
 		"fwd_pkt_len_var":    s.fwdPktLen.variance(),
 		"bwd_pkt_len_mean":   s.bwdPktLen.mean(),
+		"bwd_pkt_len_max":    s.bwdPktLen.maxValue(),
+		"bwd_pkt_len_min":    s.bwdPktLen.minValue(),
 		"bwd_pkt_len_std":    s.bwdPktLen.stdDev(),
 		"bwd_pkt_len_var":    s.bwdPktLen.variance(),
 		"flow_iat_min":       s.flowIAT.minValue(),
@@ -505,7 +526,21 @@ func (s *flowSession) toFlowRecord() model.FlowRecord {
 		"flow_iat_std":       s.flowIAT.stdDev(),
 		"flow_iat_var":       s.flowIAT.variance(),
 		"fwd_iat_mean":       s.fwdIAT.mean(),
+		"fwd_iat_max":        s.fwdIAT.maxValue(),
+		"fwd_iat_min":        s.fwdIAT.minValue(),
+		"fwd_iat_std":        s.fwdIAT.stdDev(),
 		"bwd_iat_mean":       s.bwdIAT.mean(),
+		"bwd_iat_max":        s.bwdIAT.maxValue(),
+		"bwd_iat_min":        s.bwdIAT.minValue(),
+		"bwd_iat_std":        s.bwdIAT.stdDev(),
+		"active_mean":        activeStats.mean(),
+		"active_max":         activeStats.maxValue(),
+		"active_min":         activeStats.minValue(),
+		"active_std":         activeStats.stdDev(),
+		"idle_mean":          s.idleStats.mean(),
+		"idle_max":           s.idleStats.maxValue(),
+		"idle_min":           s.idleStats.minValue(),
+		"idle_std":           s.idleStats.stdDev(),
 		"syn_flag_count":     float64(s.synCount),
 		"fin_flag_count":     float64(s.finCount),
 		"rst_flag_count":     float64(s.rstCount),
@@ -545,6 +580,14 @@ func (s *flowSession) toFlowRecord() model.FlowRecord {
 		Size:        s.totalBytes,
 		Features:    features,
 	}
+}
+
+func durationMillisBetween(start time.Time, end time.Time) float64 {
+	durationMillis := end.Sub(start).Seconds() * 1000
+	if durationMillis < 0 {
+		return 0
+	}
+	return durationMillis
 }
 
 func newFlowKey(protocol string, srcIP string, srcPort uint16, dstIP string, dstPort uint16) flowKey {
