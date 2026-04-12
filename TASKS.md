@@ -8,3 +8,10 @@
 | 4 | Shell 脚本双重触发退出逻辑导致重复关闭 | 2026-04-10 | fix/bug-4-shell-double-shutdown | 已修复 | [查看](./TASKS/缺陷修复-(UID: 4)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 4)/plan.md) |
 | 5 | Shell 脚本退出时未等待后台服务结束导致终端日志串行 | 2026-04-10 | fix/bug-5-shell-shutdown-wait | 已修复 | [查看](./TASKS/缺陷修复-(UID: 5)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 5)/plan.md) |
 | 6 | Go后端非IP数据包解析引发空指针解引用导致服务崩溃 | 2026-04-10 | fix/bug-6-collector-nil-pointer | 已修复 | [查看](./TASKS/缺陷修复-(UID: 6)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 6)/plan.md) |
+
+# 开发任务记录
+
+| UID | 简述 | 创建时间 | 分支名 | 开发状态 | 设计方案 | 计划 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | 检测模块升级双引擎架构 | 2026-04-11 | feature/dual-engine-architecture | 进行中 | [查看](./TASKS/开发任务-(UID: 1)/proposal.md) | [查看](./TASKS/开发任务-(UID: 1)/plan.md) |
+| 2 | Engine1 Infilteration FNR 模型效果攻坚 | 2026-04-12 | feature/infilteration-fnr-optimization | 已完成（结项） | [查看](./TASKS/开发任务-(UID: 2)/proposal.md) | [查看](./TASKS/开发任务-(UID: 2)/plan.md) |
