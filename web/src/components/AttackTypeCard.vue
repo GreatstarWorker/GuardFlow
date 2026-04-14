@@ -27,12 +27,21 @@ const severityClass = computed<string>(() => {
   if (props.bucket.count >= 20) return 'attack-type-card--severity-medium'
   return 'attack-type-card--severity-low'
 })
+
+const attackTypeLabelMap: Record<string, string> = {
+  known_attack: '已知攻击',
+  suspect_attack: '待复核流量',
+  unknown_suspect: '未知可疑流量',
+  benign: '正常流量'
+}
+
+const attackTypeLabel = computed<string>(() => attackTypeLabelMap[props.attackType] ?? props.attackType)
 </script>
 
 <template>
   <div class="attack-type-card" :class="severityClass">
     <div class="attack-type-card__header">
-      <h3 class="attack-type-card__name">{{ attackType }}</h3>
+      <h3 class="attack-type-card__name">{{ attackTypeLabel }}</h3>
       <span class="attack-type-card__count">{{ formatNumber(bucket.count) }}</span>
     </div>
     <div class="attack-type-card__body">

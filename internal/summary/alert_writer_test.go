@@ -1,6 +1,7 @@
 package summary
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,20 @@ func TestAlertWriterAppendJSONL(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], "\"id\":\"a2\"") {
 		t.Fatalf("expected second line to contain second id, got %q", lines[1])
+	}
+
+	var firstPayload map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &firstPayload); err != nil {
+		t.Fatalf("unmarshal first line: %v", err)
+	}
+	if firstPayload["final_decision"] != "suspect_attack" {
+		t.Fatalf("expected final_decision field, got %#v", firstPayload["final_decision"])
+	}
+	if firstPayload["action"] != "alert" {
+		t.Fatalf("expected action field, got %#v", firstPayload["action"])
+	}
+	if firstPayload["reason_code"] != "E1_LOW_CONFIDENCE_SUSPECT" {
+		t.Fatalf("expected reason_code field, got %#v", firstPayload["reason_code"])
 	}
 }
 

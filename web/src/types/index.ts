@@ -23,6 +23,17 @@ export const DetectStatus = {
  * 推理结果
  * 对应后端: internal/model/types.go - InferResult
  */
+export type FinalDecision = 'known_attack' | 'suspect_attack' | 'unknown_suspect' | 'benign'
+
+export type InferAction = 'block' | 'alert' | 'pass'
+
+export type ReasonCode =
+  | 'E1_HIGH_CONFIDENCE'
+  | 'E1_LOW_CONFIDENCE_SUSPECT'
+  | 'E1_BELOW_LOW_THRESHOLD'
+  | 'E2_ANOMALY_DETECTED'
+  | 'E2_BELOW_ANOMALY_THRESHOLD'
+
 export interface InferResult {
   /** 唯一标识符 */
   id: string
@@ -47,11 +58,11 @@ export interface InferResult {
   /** 引擎 2 分数 */
   engine2_score: number | null
   /** 最终判定 */
-  final_decision: 'known_attack' | 'suspect_attack' | 'unknown_suspect' | 'benign'
+  final_decision: FinalDecision
   /** 处理动作 */
-  action: 'block' | 'alert' | 'pass'
+  action: InferAction
   /** 原因码 */
-  reason_code: string
+  reason_code: ReasonCode
   /** 是否为攻击流量 */
   is_attack: boolean
   /** 异常分数 (0-1) */

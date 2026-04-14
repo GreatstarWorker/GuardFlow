@@ -1025,13 +1025,13 @@ def _select_thresholds(
     recall_floor = 0.995
     recall_candidates = np.where((tpr >= recall_floor) & finite_mask)[0]
     if recall_candidates.size == 0:
-        low_threshold = max(0.05, high_threshold - 0.15)
+        low_threshold = max(0.0, high_threshold - 0.15)
     else:
         low_threshold = float(np.clip(np.min(thresholds[recall_candidates]), 0.0, high_threshold))
 
     if low_threshold > high_threshold:
         low_threshold = high_threshold
-    low_threshold = max(0.05, low_threshold)
+    low_threshold = max(0.0, low_threshold)
 
     return {
         "engine1_high_threshold": high_threshold,
@@ -1073,12 +1073,12 @@ def _select_low_threshold(
     benign_mask = labels == 0
     known_attack_mask = (labels == 1) & np.isin(raw_labels, list(known_attack_families))
     if not benign_mask.any() or not known_attack_mask.any():
-        return max(0.05, min(high_threshold, high_threshold - 0.15))
+        return max(0.0, min(high_threshold, high_threshold - 0.15))
 
     candidates = np.unique(scores[np.isfinite(scores)])
     candidates = candidates[candidates <= high_threshold]
     if candidates.size == 0:
-        return max(0.05, min(high_threshold, high_threshold - 0.15))
+        return max(0.0, min(high_threshold, high_threshold - 0.15))
 
     best_viable: tuple[float, float, float] | None = None
     best_fallback: tuple[float, float, float, float] | None = None
@@ -1098,9 +1098,9 @@ def _select_low_threshold(
             best_fallback = fallback
 
     if best_viable is not None:
-        return max(0.05, best_viable[2])
+        return max(0.0, min(high_threshold, best_viable[2]))
     assert best_fallback is not None
-    return max(0.05, min(high_threshold, best_fallback[3]))
+    return max(0.0, min(high_threshold, best_fallback[3]))
 
 
 def _sample_baseline_features(
@@ -1715,7 +1715,11 @@ def train(args: argparse.Namespace) -> dict:
     )
     module = sys.modules.setdefault("train_model", sys.modules[__name__])
     setattr(module, "ModelBundle", ModelBundle)
+    setattr(module, "IdentityScaler", IdentityScaler)
+    setattr(module, "SigmoidCalibrator", SigmoidCalibrator)
     ModelBundle.__module__ = "train_model"
+    IdentityScaler.__module__ = "train_model"
+    SigmoidCalibrator.__module__ = "train_model"
 
     output_path = Path(args.output)
     _save_bundle(bundle, output_path)

@@ -15,3 +15,4 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1 | 检测模块升级双引擎架构 | 2026-04-11 | feature/dual-engine-architecture | 已完成（已合并 / 已打标签） | [查看](./TASKS/开发任务-(UID: 1)/proposal.md) | [查看](./TASKS/开发任务-(UID: 1)/plan.md) |
 | 2 | Engine1 Infilteration FNR 模型效果攻坚 | 2026-04-12 | feature/infilteration-fnr-optimization | 已完成（结项） | [查看](./TASKS/开发任务-(UID: 2)/proposal.md) | [查看](./TASKS/开发任务-(UID: 2)/plan.md) |
+| 3 | 强特征自动化攻击检测架构重塑 | 2026-04-14 | feature/strong-feature-attacks | 已完成（人工联调验收通过） | [查看](./TASKS/开发任务-(UID: 3)/proposal.md) | [查看](./TASKS/开发任务-(UID: 3)/plan.md) |

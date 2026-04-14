@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import pickle
 import sys
 
 import numpy as np
@@ -207,6 +208,24 @@ def test_split_threshold_selection_prefers_dual_validation_objectives():
         max_low_threshold_benign_fpr=0.40,
     )
     assert low_threshold == 0.62
+
+
+def test_split_threshold_selection_allows_low_threshold_below_0_05_when_high_is_lower():
+    scores = np.array([0.0002, 0.0008, 0.0030, 0.0041, 0.0044, 0.0048], dtype=float)
+    labels = np.array([0, 0, 0, 1, 1, 1], dtype=int)
+    raw_labels = np.array(["Benign", "Benign", "Benign", "DoS attacks-Hulk", "DoS attacks-Hulk", "DoS attacks-Hulk"], dtype=object)
+
+    low_threshold = _select_low_threshold(
+        scores,
+        labels,
+        raw_labels,
+        {"DoS attacks-Hulk"},
+        high_threshold=0.0045,
+        target_known_alert_fnr=0.10,
+        max_low_threshold_benign_fpr=0.10,
+    )
+
+    assert 0.0 <= low_threshold <= 0.0045
 
 
 def test_evaluate_returns_fpr_and_fnr():
@@ -497,6 +516,10 @@ def test_train_exports_supervised_bundle(tmp_path: Path):
     assert result["training_config"]["baseline_enabled"] is True
     assert result["training_config"]["balance_attack_families"] is False
     assert result["training_config"]["attack_weighting_strategy"] == "none"
+    with output.open("rb") as handle:
+        bundle = pickle.load(handle)
+    assert bundle.engine1_model is not None
+    assert bundle.engine2_model is not None
 
 
 def test_tree_training_requires_explicit_validation_data(tmp_path: Path):

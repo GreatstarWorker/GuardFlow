@@ -152,3 +152,33 @@ func TestTrackerCountsAlertAsAnomaly(t *testing.T) {
 		t.Fatalf("expected alert bucket with one record, got count=%d len=%d", bucket.Count, len(bucket.Recent))
 	}
 }
+
+func TestTrackerFallsBackToFinalDecisionBucketForSuspectAttack(t *testing.T) {
+	tracker := NewTracker()
+	result := model.InferResult{
+		ID:            "flow-suspect",
+		Timestamp:     time.Unix(400, 0),
+		SrcIP:         "10.0.0.7",
+		DstIP:         "10.0.0.8",
+		AttackType:    "normal",
+		FinalDecision: "suspect_attack",
+		Action:        "alert",
+		ReasonCode:    "E1_LOW_CONFIDENCE_SUSPECT",
+		Score:         0.61,
+	}
+
+	summary := tracker.Update(result)
+	if summary.Total != 1 || summary.Anomaly != 1 {
+		t.Fatalf("expected suspect alert to count as anomaly, got total=%d anomaly=%d", summary.Total, summary.Anomaly)
+	}
+	bucket, ok := summary.ByType["suspect_attack"]
+	if !ok {
+		t.Fatal("expected suspect_attack bucket")
+	}
+	if bucket.Count != 1 || len(bucket.Recent) != 1 {
+		t.Fatalf("expected suspect bucket with one record, got count=%d len=%d", bucket.Count, len(bucket.Recent))
+	}
+	if bucket.Recent[0].ReasonCode != "E1_LOW_CONFIDENCE_SUSPECT" {
+		t.Fatalf("expected recent record to retain reason code, got %s", bucket.Recent[0].ReasonCode)
+	}
+}

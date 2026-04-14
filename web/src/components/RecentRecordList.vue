@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { RecentRecordListProps } from '@/types'
+import type { FinalDecision, ReasonCode, RecentRecordListProps } from '@/types'
 
 const props = defineProps<RecentRecordListProps>()
 
@@ -25,21 +25,33 @@ function formatTime(ts: string): string {
   }
 }
 
-const decisionLabelMap: Record<string, string> = {
+const decisionLabelMap: Record<FinalDecision, string> = {
   known_attack: '已拦截',
   suspect_attack: '待复核',
   unknown_suspect: '未知可疑',
   benign: '放行'
 }
 
-function decisionLabel(decision: string): string {
-  return decisionLabelMap[decision] ?? decision
+const reasonCodeLabelMap: Record<ReasonCode, string> = {
+  E1_HIGH_CONFIDENCE: '引擎1高置信命中',
+  E1_LOW_CONFIDENCE_SUSPECT: '引擎1低置信可疑',
+  E1_BELOW_LOW_THRESHOLD: '引擎1低于低阈值',
+  E2_ANOMALY_DETECTED: '引擎2识别为异常',
+  E2_BELOW_ANOMALY_THRESHOLD: '引擎2低于异常阈值'
 }
 
-function decisionClass(decision: string): string {
+function decisionLabel(decision: FinalDecision): string {
+  return decisionLabelMap[decision]
+}
+
+function decisionClass(decision: FinalDecision): string {
   if (decision === 'known_attack') return 'decision--block'
   if (decision === 'suspect_attack' || decision === 'unknown_suspect') return 'decision--alert'
   return 'decision--pass'
+}
+
+function reasonCodeLabel(reasonCode: ReasonCode): string {
+  return reasonCodeLabelMap[reasonCode]
 }
 </script>
 
@@ -77,7 +89,7 @@ function decisionClass(decision: string): string {
           </td>
           <td class="attack-type">
             <div>{{ record.attack_type }}</div>
-            <div class="attack-type__reason">{{ record.reason_code }}</div>
+            <div class="attack-type__reason">{{ reasonCodeLabel(record.reason_code) }}</div>
           </td>
         </tr>
       </tbody>
