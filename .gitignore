@@ -37,3 +37,17 @@ venv/
 
 # Result/output
 result/
+
+# Local caches and personal tooling
+.gocache/
+.gemini/
+feature-planner.skill
+*.docx
+
+# Project datasets and generated artifacts
+data/
+
+# Python model artifacts: keep only the frozen runtime baseline
+python/model/*
+!python/model/guardflow_xgboost_phase3_a6.pkl
+!python/model/guardflow_xgboost_phase3_a6_metadata.json
