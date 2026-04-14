@@ -8,7 +8,7 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PYTHON_ROOT = REPO_ROOT / "python"
 SERVICE_ROOT = PYTHON_ROOT / "service"
-MODEL_PATH = PYTHON_ROOT / "model" / "mock_model.pkl"
+MODEL_PATH = PYTHON_ROOT / "model" / "guardflow_phase3.pkl"
 TEMP_ROOT = PYTHON_ROOT / ".tmp-tests"
 
 
@@ -33,6 +33,21 @@ def _base_env():
         "MODEL_PATH": str(MODEL_PATH),
         "MODEL_DIR": str(MODEL_PATH.parent),
     }
+
+
+def _flow_record(**overrides):
+    record = {
+        "id": "flow-1",
+        "src_ip": "1.1.1.1",
+        "dst_ip": "2.2.2.2",
+        "src_port": 12345,
+        "dst_port": 443,
+        "protocol": "TCP",
+        "ts": "2026-04-12T12:00:00Z",
+        "features": {"f1": 1, "f2": 2},
+    }
+    record.update(overrides)
+    return record
 
 
 def _setup_temp_model() -> Path:
@@ -63,6 +78,11 @@ class _Env:
         os.environ.clear()
         os.environ.update(self._original)
         return False
+
+
+class _IdentityScaler:
+    def transform(self, values):
+        return values
 
 
 def test_allowlist_missing():
@@ -113,10 +133,155 @@ def test_mock_skips_trust_boundary():
     env = _base_env()
     module = _reload_predictor(env)
     predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
-    result = predictor.predict(
-        {"src_ip": "1.1.1.1", "dst_ip": "2.2.2.2", "ts": "", "features": {"f1": 1, "f2": 2}}
-    )
+    result = predictor.predict(_flow_record(ts=""))
     assert result.ts is not None
+    assert result.final_decision == "benign"
+    assert result.action == "pass"
+    assert result.engine1_score == result.score
+    assert result.engine2_score is None
+
+
+def test_predictor_emits_known_attack_contract():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Model:
+        def predict_proba(self, vectors):
+            return [[0.1, 0.9] for _ in vectors]
+
+    predictor.model = _Model()
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.0,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.id == "flow-1"
+    assert result.engine1_label == "Attack"
+    assert result.engine1_score == 0.9
+    assert result.final_decision == "known_attack"
+    assert result.action == "block"
+    assert result.reason_code == "E1_HIGH_CONFIDENCE"
+    assert result.attack_type == "Attack"
+    assert result.is_attack is True
+    assert result.score == 0.9
+
+
+def test_predictor_emits_suspect_attack_contract():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Model:
+        def predict_proba(self, vectors):
+            return [[0.3, 0.7] for _ in vectors]
+
+    predictor.model = _Model()
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.0,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.engine1_label == "Attack"
+    assert result.final_decision == "suspect_attack"
+    assert result.action == "alert"
+    assert result.reason_code == "E1_LOW_CONFIDENCE_SUSPECT"
+    assert result.attack_type == "Attack"
+    assert result.is_attack is False
+    assert result.score == 0.7
+
+
+def test_predictor_routes_to_engine2_unknown_suspect():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Engine1Model:
+        def predict_proba(self, vectors):
+            return [[0.7, 0.3] for _ in vectors]
+
+    class _Engine2Model:
+        def score_samples(self, vectors):
+            return [-0.9 for _ in vectors]
+
+    predictor.model = _Engine1Model()
+    predictor.engine2_model = _Engine2Model()
+    predictor.engine2_scaler = _IdentityScaler()
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.5,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.engine1_label == "Benign"
+    assert result.engine1_score == 0.3
+    assert result.engine2_score == 0.9
+    assert result.final_decision == "unknown_suspect"
+    assert result.action == "alert"
+    assert result.reason_code == "E2_ANOMALY_DETECTED"
+    assert result.attack_type == "Unknown"
+    assert result.is_attack is False
+    assert result.score == 0.9
+
+
+def test_predictor_routes_to_engine2_benign():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Engine1Model:
+        def predict_proba(self, vectors):
+            return [[0.7, 0.3] for _ in vectors]
+
+    class _Engine2Model:
+        def score_samples(self, vectors):
+            return [-0.2 for _ in vectors]
+
+    predictor.model = _Engine1Model()
+    predictor.engine2_model = _Engine2Model()
+    predictor.engine2_scaler = _IdentityScaler()
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.5,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.engine1_label == "Benign"
+    assert result.engine1_score == 0.3
+    assert result.engine2_score == 0.2
+    assert result.final_decision == "benign"
+    assert result.action == "pass"
+    assert result.reason_code == "E2_BELOW_ANOMALY_THRESHOLD"
+    assert result.attack_type == "normal"
+    assert result.is_attack is False
+    assert result.score == 0.2
+
+
+def test_predictor_requires_flow_transport_fields():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    try:
+        predictor.predict(_flow_record(src_port=None))
+    except ValueError as exc:
+        assert "src_port" in str(exc)
+    else:
+        raise AssertionError("expected src_port validation failure")
 
 
 def test_rejects_group_writable():
@@ -303,9 +468,25 @@ def test_preflight_returns_runtime_contract_in_mock_mode():
         "KAFKA_DLQ_TOPIC": "guardflow.infer.results.dlq",
     }
     module = _reload_predictor(env)
+    module.KAFKA_AVAILABLE = True
     payload = module.Predictor.preflight(env["MODEL_PATH"], env["MODEL_DIR"], "")
     assert payload["mock_mode"] is True
     assert payload["active_feature_keys"] == ["f1", "f2"]
+    assert payload["thresholds"]["engine1_high_threshold"] == 0.5
+    assert payload["label_mapping"] == {"0": "Benign", "1": "Attack"}
+    assert payload["engine2_enabled"] is False
     assert payload["parsed_topic"] == "guardflow.parsed.flows"
     assert payload["result_topic"] == "guardflow.infer.results"
     assert payload["dlq_topic"] == "guardflow.infer.results.dlq"
+
+
+def test_prepare_model_imports_registers_legacy_main_aliases():
+    env = _base_env()
+    module = _reload_predictor(env)
+    module.Predictor._prepare_model_imports()
+
+    main_module = sys.modules.get("__main__")
+    assert main_module is not None
+    assert hasattr(main_module, "IdentityScaler")
+    assert hasattr(main_module, "SigmoidCalibrator")
+    assert hasattr(main_module, "ModelBundle")

@@ -39,7 +39,6 @@ MODEL_ALLOWLIST_FILES = os.getenv("MODEL_ALLOWLIST_FILES", "").strip()
 MODEL_OWNER_UID = os.getenv("MODEL_OWNER_UID", "").strip()
 MODEL_OWNER_GID = os.getenv("MODEL_OWNER_GID", "").strip()
 FEATURE_KEYS = [key.strip() for key in os.getenv("FEATURE_KEYS", "").split(",") if key.strip()]
-ATTACK_TYPES = ["DDoS", "PortScan", "BruteForce", "Malicious"]
 MOCK_MODE = os.getenv("MOCK", "0").strip() == "1"
 
 logging.basicConfig(level=logging.INFO)
@@ -52,7 +51,16 @@ class InferResult:
     ts: Optional[str]
     src_ip: str
     dst_ip: str
+    src_port: int
+    dst_port: int
+    protocol: str
     attack_type: str
+    engine1_label: str
+    engine1_score: float
+    engine2_score: Optional[float]
+    final_decision: str
+    action: str
+    reason_code: str
     is_attack: bool
     score: float
 
@@ -76,6 +84,10 @@ class Predictor:
         model, active_feature_keys = self.load_and_validate(model_path, model_dir, expected_hash)
         self.model = model
         self.active_feature_keys = active_feature_keys
+        self.thresholds = self._thresholds_from_model(model)
+        self.label_mapping = self._label_mapping_from_model(model)
+        self.engine2_model = getattr(model, "engine2_model", None)
+        self.engine2_scaler = getattr(model, "engine2_scaler", None)
 
     @staticmethod
     def _active_feature_keys_from_model(model: Any) -> list[str]:
@@ -85,6 +97,46 @@ class Predictor:
         if any(key not in FEATURE_KEYS for key in active_feature_keys):
             raise RuntimeError("model active_feature_keys must be a subset of FEATURE_KEYS")
         return active_feature_keys
+
+    @classmethod
+    def _thresholds_from_model(cls, model: Any) -> dict[str, float]:
+        raw_thresholds = getattr(model, "thresholds", None)
+        if raw_thresholds is None:
+            return {
+                "engine1_high_threshold": 0.5,
+                "engine1_low_threshold": 0.5,
+                "engine2_anomaly_threshold": 0.0,
+            }
+        if not isinstance(raw_thresholds, dict):
+            raise RuntimeError("model thresholds must be a dict")
+        thresholds: dict[str, float] = {}
+        defaults = {
+            "engine1_high_threshold": 0.5,
+            "engine1_low_threshold": 0.5,
+            "engine2_anomaly_threshold": 0.0,
+        }
+        for key, default in defaults.items():
+            value = raw_thresholds.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise RuntimeError(f"model threshold {key} must be numeric")
+            thresholds[key] = float(value)
+        if thresholds["engine1_low_threshold"] > thresholds["engine1_high_threshold"]:
+            raise RuntimeError("engine1_low_threshold must be <= engine1_high_threshold")
+        return thresholds
+
+    @staticmethod
+    def _label_mapping_from_model(model: Any) -> dict[str, str]:
+        raw_mapping = getattr(model, "label_mapping", None)
+        if raw_mapping is None:
+            return {"0": "Benign", "1": "Attack"}
+        if not isinstance(raw_mapping, dict):
+            raise RuntimeError("model label_mapping must be a dict")
+        mapping = {str(key): str(value) for key, value in raw_mapping.items()}
+        if "1" not in mapping:
+            mapping["1"] = "Attack"
+        if "0" not in mapping:
+            mapping["0"] = "Benign"
+        return mapping
 
     @classmethod
     def load_and_validate(cls, model_path: str, model_dir: str, expected_hash: str) -> tuple[Any, list[str]]:
@@ -119,6 +171,9 @@ class Predictor:
             "model_path": model_path_real,
             "model_sha256": expected_hash,
             "active_feature_keys": active_feature_keys,
+            "thresholds": cls._thresholds_from_model(model),
+            "label_mapping": cls._label_mapping_from_model(model),
+            "engine2_enabled": getattr(model, "engine2_model", None) is not None,
             "mock_mode": MOCK_MODE,
             "model_type": type(model).__name__,
             "kafka_addr": BOOTSTRAP,
@@ -142,6 +197,15 @@ class Predictor:
             raise RuntimeError(f"{label} must be an integer") from exc
 
     @staticmethod
+    def _register_legacy_main_aliases(module: Any) -> None:
+        main_module = sys.modules.get("__main__")
+        if main_module is None:
+            return
+        for name in ("IdentityScaler", "SigmoidCalibrator", "ModelBundle"):
+            if not hasattr(main_module, name):
+                setattr(main_module, name, getattr(module, name))
+
+    @staticmethod
     def _prepare_model_imports() -> None:
         repo_root = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
         module_path = os.path.join(repo_root, "train_model.py")
@@ -151,6 +215,7 @@ class Predictor:
         if existing is not None:
             existing_path = getattr(existing, "__file__", "")
             if existing_path and os.path.realpath(existing_path) == module_path:
+                Predictor._register_legacy_main_aliases(existing)
                 return
             sys.modules.pop("train_model", None)
             raise RuntimeError("train_model module path mismatch")
@@ -163,6 +228,7 @@ class Predictor:
         sys.modules["train_model"] = module
         try:
             spec.loader.exec_module(module)
+            Predictor._register_legacy_main_aliases(module)
         except Exception:
             sys.modules.pop("train_model", None)
             raise
@@ -207,12 +273,34 @@ class Predictor:
         if actual != expected:
             raise RuntimeError("model hash mismatch")
 
+    def _predict_engine2_score(self, vector: list[float]) -> Optional[float]:
+        if self.engine2_model is None:
+            return None
+        scaler = self.engine2_scaler
+        if scaler is None:
+            raise RuntimeError("engine2_scaler is required when engine2_model is configured")
+        scaled = scaler.transform([vector])
+        if hasattr(self.engine2_model, "score_samples"):
+            return float(-self.engine2_model.score_samples(scaled)[0])
+        if hasattr(self.engine2_model, "decision_function"):
+            return float(-self.engine2_model.decision_function(scaled)[0])
+        raise RuntimeError("engine2_model must support score_samples or decision_function")
+
     def predict(self, record: Dict[str, Any]) -> InferResult:
         src_ip = record.get("src_ip")
         dst_ip = record.get("dst_ip")
         ts = record.get("ts")
+        src_port = record.get("src_port")
+        dst_port = record.get("dst_port")
+        protocol = record.get("protocol")
         if not isinstance(src_ip, str) or not isinstance(dst_ip, str):
             raise ValueError("src_ip or dst_ip missing/invalid")
+        if isinstance(src_port, bool) or not isinstance(src_port, int):
+            raise ValueError("src_port missing/invalid")
+        if isinstance(dst_port, bool) or not isinstance(dst_port, int):
+            raise ValueError("dst_port missing/invalid")
+        if not isinstance(protocol, str) or not protocol:
+            raise ValueError("protocol missing/invalid")
         if ts is not None and not isinstance(ts, str):
             raise ValueError("ts must be string or null")
         features = record.get("features", {})
@@ -229,26 +317,68 @@ class Predictor:
         vector = [features[key] for key in keys]
         if not hasattr(self.model, "predict_proba"):
             raise RuntimeError("model does not support predict_proba")
-        score = float(self.model.predict_proba([vector])[0][1])
-        is_attack = score >= 0.5
-        attack_type = "normal"
+        engine1_score = float(self.model.predict_proba([vector])[0][1])
         if ts is None:
             ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         else:
             ts = normalize_timestamp(ts)
             if ts is None:
                 ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        if is_attack:
-            seed = f"{src_ip}:{dst_ip}:{ts}".encode("utf-8")
-            digest = hashlib.sha256(seed).hexdigest()
-            index = int(digest[:8], 16) % len(ATTACK_TYPES)
-            attack_type = ATTACK_TYPES[index]
+        record_id = record.get("id")
+        if not isinstance(record_id, str) or not record_id:
+            record_id = f"{src_ip}-{src_port}-{dst_ip}-{dst_port}-{protocol}-{ts}"
+
+        attack_label = self.label_mapping.get("1", "Attack")
+        benign_label = self.label_mapping.get("0", "Benign")
+        high_threshold = self.thresholds["engine1_high_threshold"]
+        low_threshold = self.thresholds["engine1_low_threshold"]
+        engine2_score: Optional[float] = None
+
+        if engine1_score >= high_threshold:
+            final_decision = "known_attack"
+            action = "block"
+            reason_code = "E1_HIGH_CONFIDENCE"
+            engine1_label = attack_label
+            attack_type = attack_label
+        elif engine1_score >= low_threshold:
+            final_decision = "suspect_attack"
+            action = "alert"
+            reason_code = "E1_LOW_CONFIDENCE_SUSPECT"
+            engine1_label = attack_label
+            attack_type = attack_label
+        else:
+            engine1_label = benign_label
+            engine2_score = self._predict_engine2_score(vector)
+            if engine2_score is not None and engine2_score > self.thresholds["engine2_anomaly_threshold"]:
+                final_decision = "unknown_suspect"
+                action = "alert"
+                reason_code = "E2_ANOMALY_DETECTED"
+                attack_type = "Unknown"
+            else:
+                final_decision = "benign"
+                action = "pass"
+                reason_code = (
+                    "E2_BELOW_ANOMALY_THRESHOLD" if engine2_score is not None else "E1_BELOW_LOW_THRESHOLD"
+                )
+                attack_type = "normal"
+
+        is_attack = action == "block"
+        score = engine2_score if engine2_score is not None else engine1_score
         return InferResult(
-            id=f"{src_ip}-{dst_ip}-{ts}",
+            id=record_id,
             ts=ts,
             src_ip=src_ip,
             dst_ip=dst_ip,
+            src_port=src_port,
+            dst_port=dst_port,
+            protocol=protocol,
             attack_type=attack_type,
+            engine1_label=engine1_label,
+            engine1_score=engine1_score,
+            engine2_score=engine2_score,
+            final_decision=final_decision,
+            action=action,
+            reason_code=reason_code,
             is_attack=is_attack,
             score=score,
         )
@@ -268,6 +398,8 @@ def validate_record(record: Any) -> Dict[str, Any]:
         raise ValueError("record must be object")
     if "src_ip" not in record or "dst_ip" not in record:
         raise ValueError("record missing src_ip or dst_ip")
+    if "src_port" not in record or "dst_port" not in record or "protocol" not in record:
+        raise ValueError("record missing src_port, dst_port or protocol")
     if "features" not in record:
         raise ValueError("record missing features")
     return record
@@ -400,7 +532,16 @@ def main() -> None:
                             or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                             "src_ip": result.src_ip,
                             "dst_ip": result.dst_ip,
+                            "src_port": result.src_port,
+                            "dst_port": result.dst_port,
+                            "protocol": result.protocol,
                             "attack_type": result.attack_type,
+                            "engine1_label": result.engine1_label,
+                            "engine1_score": result.engine1_score,
+                            "engine2_score": result.engine2_score,
+                            "final_decision": result.final_decision,
+                            "action": result.action,
+                            "reason_code": result.reason_code,
                             "is_attack": result.is_attack,
                             "score": result.score,
                         }

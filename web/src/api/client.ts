@@ -4,7 +4,7 @@
  * 提供与后端 Go API 的通信功能
  */
 
-import type { StatusResponse, SummaryResponse } from '@/types'
+import type { ApiResponse, StatusResponse, SummaryResponse } from '@/types'
 
 /**
  * API 基础路径
@@ -67,9 +67,26 @@ async function handleResponse<T>(response: Response): Promise<T> {
 
   // 解析成功响应
   try {
-    const data = await response.json()
-    return data as T
+    const payload = await response.json() as ApiResponse<T>
+    if (!payload.success) {
+      throw new APIError(
+        payload.error || 'Unknown API error',
+        response.status,
+        response.url
+      )
+    }
+    if (payload.data === undefined) {
+      throw new APIError(
+        'Response envelope missing data field',
+        response.status,
+        response.url
+      )
+    }
+    return payload.data
   } catch (error) {
+    if (error instanceof APIError) {
+      throw error
+    }
     throw new APIError(
       `Failed to parse JSON response: ${error instanceof Error ? error.message : 'Unknown error'}`,
       response.status,

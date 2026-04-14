@@ -35,14 +35,15 @@ func (t *Tracker) Update(result model.InferResult) model.Summary {
 	t.mu.Lock()
 	updated := copySummary(t.summary)
 	updated.Total++
-	if result.IsAttack {
+	if result.IsAlerting() {
 		updated.Anomaly++
-		bucket := updated.ByType[result.AttackType]
+		bucketKey := result.BucketKey()
+		bucket := updated.ByType[bucketKey]
 		recent := append([]model.InferResult{result}, bucket.Recent...)
 		if len(recent) > 5 {
 			recent = recent[:5]
 		}
-		updated.ByType[result.AttackType] = model.SummaryBucket{
+		updated.ByType[bucketKey] = model.SummaryBucket{
 			Count:  bucket.Count + 1,
 			Recent: recent,
 		}

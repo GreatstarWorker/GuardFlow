@@ -32,13 +32,13 @@
 | `CAPTURE_DEVICE` | 抓包网卡 | `en0` | env > 默认 |
 | `RESULT_LOG_PATH` | 结果日志路径 | `result/result.log` | env > config.json > 默认 |
 | `CONFIG_PATH` | Go 配置文件路径（用于 kafka/心跳/日志默认值） | `config.json` | env > 默认 |
-| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow_phase3.pkl`（`start.sh` 默认） | env > 默认 |
+| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow_xgboost_phase3_a6.pkl`（`start.sh` 默认） | env > 默认 |
 | `MODEL_SHA256` | Python 模型 SHA256 | 空（MOCK=1 时可空） | env > 默认 |
 | `MODEL_ALLOWLIST_DIRS` | Python 模型允许目录（绝对路径逗号分隔） | 空 | env > 默认 |
 | `MODEL_ALLOWLIST_FILES` | Python 模型允许文件（绝对路径逗号分隔） | 空 | env > 默认 |
 | `MODEL_OWNER_UID` | Python 模型文件 owner UID（默认当前用户） | 当前用户 | env > 默认 |
 | `MODEL_OWNER_GID` | Python 模型文件 owner GID（可选） | 空 | env > 默认 |
-| `FEATURE_KEYS` | Python 特征列表（逗号分隔） | 空 | env > 默认 |
+| `FEATURE_KEYS` | Python 特征列表（逗号分隔） | `train_model.FEATURE_KEYS`（`start.sh` 默认） | env > 默认 |
 | `MOCK` | Python mock 模式 | `0` | env > 默认 |
 
 示例：
@@ -50,12 +50,12 @@ export SSE_HEARTBEAT_INTERVAL=10s
 export RESULT_LOG_PATH=/absolute/path/to/result/result.log
 export CONFIG_PATH=/absolute/path/to/config.json
 export MODEL_ALLOWLIST_DIRS=/absolute/path/to/python/model
-export MODEL_ALLOWLIST_FILES=/absolute/path/to/python/model/guardflow.pkl
+export MODEL_ALLOWLIST_FILES=/absolute/path/to/python/model/guardflow_xgboost_phase3_a6.pkl
 export MODEL_OWNER_UID=$(id -u)
 export MODEL_OWNER_GID=$(id -g)
-export MODEL_PATH=/absolute/path/to/python/model/guardflow.pkl
+export MODEL_PATH=/absolute/path/to/python/model/guardflow_xgboost_phase3_a6.pkl
 export MODEL_SHA256=<sha256>
-export FEATURE_KEYS=feature1,feature2,feature3
+export FEATURE_KEYS=flow_duration,fwd_pkts,bwd_pkts,flow_pkts,...,protocol,dst_port,init_fwd_win_bytes,init_bwd_win_bytes
 ```
 
 ### 启动脚本说明
@@ -138,25 +138,34 @@ python train_model.py \
 
 #### 当前特征对齐说明
 
-训练侧 schema 特征（含弱特征）为：
+当前 `UID:1` / `Phase 3.1` 冻结基线已经切换为流级特征体系。`start.sh` 默认会从 `train_model.FEATURE_KEYS` 注入完整特征集合，当前 `A6 Engine1` 的 `active_feature_keys` 为该集合的子集。
+
+当前基线覆盖的流级特征包括：
 
 ```bash
-packet_size,src_port,dst_port,protocol,ttl,window_size,flags,payload_len
-```
-
-phase-3 实际启用特征（active_feature_keys）为：
-
-```bash
-packet_size,dst_port,protocol,window_size,flags,payload_len
+flow_duration,fwd_pkts,bwd_pkts,flow_pkts,fwd_bytes,bwd_bytes,flow_bytes,packet_len_min,packet_len_max,packet_len_mean,packet_len_std,pkt_size_avg,fwd_pkt_len_mean,fwd_pkt_len_max,fwd_pkt_len_min,fwd_pkt_len_std,bwd_pkt_len_mean,bwd_pkt_len_max,bwd_pkt_len_min,bwd_pkt_len_std,flow_iat_min,flow_iat_max,flow_iat_mean,flow_iat_std,fwd_iat_mean,fwd_iat_max,fwd_iat_min,fwd_iat_std,bwd_iat_mean,bwd_iat_max,bwd_iat_min,bwd_iat_std,active_mean,active_max,active_min,active_std,idle_mean,idle_max,idle_min,idle_std,syn_flag_count,fin_flag_count,rst_flag_count,psh_flag_count,ack_flag_count,urg_flag_count,ece_flag_count,cwr_flag_count,down_up_ratio,bytes_per_sec,pkts_per_sec,fwd_pkts_per_sec,bwd_pkts_per_sec,subflow_fwd_pkts,subflow_fwd_bytes,subflow_bwd_pkts,subflow_bwd_bytes,protocol,dst_port,init_fwd_win_bytes,init_bwd_win_bytes
 ```
 
 说明：
-- `dst_port`、`protocol`、`window_size` 等直接来自 IDS2018 字段
-- `flags` 由多个 TCP flag 列组合编码
-- `src_port` 在 IDS2018 中无稳定可用字段，训练映射为常量且在 phase-3 中不作为 active 特征
-- `ttl` 在 phase-3 中作为弱特征被过滤，不参与最终模型训练
+- 这组特征与 Go 端当前的流聚合输出保持一致
+- `A6 Engine1` bundle 会在启动时校验 `active_feature_keys` 必须是上述特征集合的子集
+- 若后续切换到新的模型 bundle，应同步核对其 metadata 中的 `active_feature_keys`
 
-#### 模型评估结果（v0.3 / Phase-3）
+#### 当前运行基线（UID:1 / Phase 3.1）
+
+当前工程主线默认固定到 `UID:2` 的冻结基线：
+
+- `Engine1` 基线模型：`python/model/guardflow_xgboost_phase3_a6.pkl`
+- `MODEL_SHA256`：`7c2201a3e614119e689a8a655db06498ac319d204484c78b7b03b7c94ec1ff55`
+- routed specialist 工作基线：`S3`
+
+说明：
+
+- 当前默认运行口径用于完成 `UID:1` 的工程交付与联调验证
+- routed specialist 的训练成果当前仍以离线基线和验证文档形式保留，不在 `start.sh` 内自动串接为新的独立模型服务
+- 后续若继续调整模型框架，应另开任务，不直接覆盖本基线
+
+#### 历史模型评估结果（v0.3 / Phase-3）
 
 两日数据（Wednesday + Thursday）在 `sample-rate=0.01`、`eval-mode=cross_day`、`benign-only=true` 条件下训练 phase-3 模型的结果：
 
@@ -188,15 +197,17 @@ Cross-day 矩阵：
 
 ### Phase-4 在线验证与回滚手册
 
-Phase-4 的在线推理验证、坏模型拦截、回滚演练请参考：
+Phase-4 的在线推理验证、PCAP 回放、压力观察与回滚演练请参考：
 
-- `docs/PHASE4_ONLINE_VALIDATION.md`
+- [docs/phase4-online-validation-2026-04-14.md](/Users/greatstarwoker/code/github/GreatstarWorker/GuardFlow/docs/phase4-online-validation-2026-04-14.md:1)
 
 推荐先执行：
 
 ```bash
-python -m python.service.predictor --preflight
+./.venv/bin/python -m python.service.predictor --preflight
 ```
+
+如果 `./.venv` 缺少 `kafka-python`，请改用已经安装完整运行时依赖的 `python3` 或其它解释器；`start.sh` 会自动选择同时具备 `kafka-python` 与 `xgboost` 的解释器。
 
 确认模型路径、SHA256、active features 与 Kafka topics 后再启动：
 

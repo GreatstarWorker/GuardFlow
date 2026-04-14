@@ -6,8 +6,8 @@ import (
 
 	"github.com/GreatstarWorker/GuardFlow/internal/model"
 	"github.com/GreatstarWorker/GuardFlow/internal/state"
-	"github.com/GreatstarWorker/GuardFlow/internal/summary"
 	"github.com/GreatstarWorker/GuardFlow/internal/stream"
+	"github.com/GreatstarWorker/GuardFlow/internal/summary"
 )
 
 type Server struct {
@@ -130,17 +130,25 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		recent := make([]InferResultRecord, 0, len(bucket.Recent))
 		for _, item := range bucket.Recent {
 			recent = append(recent, InferResultRecord{
-				ID:         item.ID,
-				Timestamp:  item.Timestamp.Format(time.RFC3339),
-				SrcIP:      item.SrcIP,
-				DstIP:      item.DstIP,
-				AttackType: item.AttackType,
-				IsAttack:   item.IsAttack,
-				Score:      item.Score,
+				ID:            item.ID,
+				Timestamp:     item.Timestamp.Format(time.RFC3339),
+				SrcIP:         item.SrcIP,
+				DstIP:         item.DstIP,
+				SrcPort:       item.SrcPort,
+				DstPort:       item.DstPort,
+				Protocol:      item.Protocol,
+				AttackType:    item.AttackType,
+				Engine1Label:  item.Engine1Label,
+				Engine1Score:  item.Engine1Score,
+				Engine2Score:  item.Engine2Score,
+				FinalDecision: item.FinalDecision,
+				Action:        item.Action,
+				ReasonCode:    item.ReasonCode,
+				IsAttack:      item.IsAttack,
+				Score:         item.Score,
 			})
 		}
 		response.ByType[key] = SummaryBucketResponse{Count: bucket.Count, Recent: recent}
 	}
 	writeJSON(w, http.StatusOK, "", response)
 }
-

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"log"
@@ -28,6 +29,8 @@ const (
 	defaultGroupID           = "guardflow-go"
 	defaultDevice            = "en0"
 	defaultResultLogPath     = "result/result.log"
+	defaultAlertLogPath      = "result/alerts.jsonl"
+	defaultSummarySeedPath   = ""
 	defaultHeartbeatInterval = 10 * time.Second
 	defaultConfigPath        = "config.json"
 )
@@ -43,47 +46,69 @@ func main() {
 	groupID := getEnv("KAFKA_GROUP_ID", defaultGroupID)
 	device := getEnv("CAPTURE_DEVICE", defaultDevice)
 	resultLogPath := getEnv("RESULT_LOG_PATH", configValue(config, configErr, "result_log_path", defaultResultLogPath))
+	alertLogPath := getEnv("ALERT_LOG_PATH", configValue(config, configErr, "alert_log_path", defaultAlertLogPath))
+	summarySeedPath := getEnv("SUMMARY_SEED_PATH", configValue(config, configErr, "summary_seed_path", defaultSummarySeedPath))
 	heartbeatInterval := parseDurationEnv("SSE_HEARTBEAT_INTERVAL", configDurationValue(config, configErr, "sse_heartbeat_interval", defaultHeartbeatInterval))
+	disableRuntimeServices := parseBoolEnv("DISABLE_RUNTIME_SERVICES", false)
 
 	stateMgr := state.NewManager()
 	summaryTracker := summary.NewTracker()
 	resultWriter := summary.NewResultWriter()
+	alertWriter := summary.NewAlertWriter()
 	hub := stream.NewHub(heartbeatInterval)
 
 	control := capture.NewController()
-
-	producer, err := kafka.NewProducer([]string{kafkaAddr}, rawTopic, parsedTopic)
-	if err != nil {
-		log.Fatalf("create kafka producer: %v", err)
-	}
-	defer producer.Close()
-
-	collector := capture.NewCollector(device, producer, control, nil)
-
 	ctx, cancel := context.WithCancel(context.Background())
-	consumer, err := kafka.NewResultConsumer([]string{kafkaAddr}, groupID, resultTopic, func(result model.InferResult) {
-		current := summaryTracker.Update(result)
-		hub.Broadcast(current)
-	})
-	if err != nil {
-		log.Fatalf("create kafka consumer: %v", err)
-	}
-	defer consumer.Close()
-
-	go func() {
-		if err := consumer.Start(ctx); err != nil {
-			log.Println("consumer stopped:", err)
+	var collector *capture.Collector
+	var consumer *kafka.ResultConsumer
+	if !disableRuntimeServices {
+		producer, err := kafka.NewProducer([]string{kafkaAddr}, rawTopic, parsedTopic)
+		if err != nil {
+			log.Fatalf("create kafka producer: %v", err)
 		}
-	}()
+		defer producer.Close()
+
+		collector = capture.NewCollector(device, producer, control, nil)
+
+		consumer, err = kafka.NewResultConsumer([]string{kafkaAddr}, groupID, resultTopic, func(result model.InferResult) {
+			if result.Action == "alert" {
+				if err := alertWriter.AppendJSONL(result, alertLogPath); err != nil {
+					log.Printf("write alert log: %v", err)
+				}
+			}
+			current := summaryTracker.Update(result)
+			hub.Broadcast(current)
+		})
+		if err != nil {
+			log.Fatalf("create kafka consumer: %v", err)
+		}
+		defer consumer.Close()
+
+		go func() {
+			if err := consumer.Start(ctx); err != nil {
+				log.Println("consumer stopped:", err)
+			}
+		}()
+	} else {
+		log.Println("runtime services disabled; skipping kafka producer, consumer, and collector")
+	}
+
+	if summarySeedPath != "" {
+		if err := loadSeedResults(summaryTracker, hub, summarySeedPath, alertWriter, alertLogPath); err != nil {
+			log.Fatalf("load summary seed: %v", err)
+		}
+	}
 
 	server := api.NewServer(stateMgr, summaryTracker, hub)
 	server.RegisterStart(func() error {
 		control.Resume()
-		go func() {
-			if err := collector.Run(ctx); err != nil {
-				log.Println("collector stopped:", err)
-			}
-		}()
+		if collector != nil {
+			go func() {
+				if err := collector.Run(ctx); err != nil {
+					log.Println("collector stopped:", err)
+				}
+			}()
+		}
 		return nil
 	})
 	server.RegisterPause(func() error {
@@ -131,6 +156,8 @@ type appConfig struct {
 	KafkaAddr            string `json:"kafka_addr"`
 	SSEHeartbeatInterval string `json:"sse_heartbeat_interval"`
 	ResultLogPath        string `json:"result_log_path"`
+	AlertLogPath         string `json:"alert_log_path"`
+	SummarySeedPath      string `json:"summary_seed_path"`
 }
 
 func loadConfig(path string) (appConfig, error) {
@@ -180,6 +207,14 @@ func configValue(cfg appConfig, cfgErr error, key string, fallback string) strin
 		if cfg.ResultLogPath != "" {
 			return cfg.ResultLogPath
 		}
+	case "alert_log_path":
+		if cfg.AlertLogPath != "" {
+			return cfg.AlertLogPath
+		}
+	case "summary_seed_path":
+		if cfg.SummarySeedPath != "" {
+			return cfg.SummarySeedPath
+		}
 	}
 	return fallback
 }
@@ -214,4 +249,58 @@ func parseDurationEnv(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return duration
+}
+
+func parseBoolEnv(key string, fallback bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	switch value {
+	case "1", "true", "TRUE", "True", "yes", "YES", "on", "ON":
+		return true
+	case "0", "false", "FALSE", "False", "no", "NO", "off", "OFF":
+		return false
+	default:
+		log.Printf("invalid %s=%q, using default %t", key, value, fallback)
+		return fallback
+	}
+}
+
+func loadSeedResults(
+	tracker *summary.Tracker,
+	hub *stream.Hub,
+	path string,
+	alertWriter *summary.AlertWriter,
+	alertLogPath string,
+) error {
+	file, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var result model.InferResult
+		if err := json.Unmarshal(line, &result); err != nil {
+			return err
+		}
+		if result.Action == "alert" {
+			if err := alertWriter.AppendJSONL(result, alertLogPath); err != nil {
+				return err
+			}
+		}
+		current := tracker.Update(result)
+		hub.Broadcast(current)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return nil
 }

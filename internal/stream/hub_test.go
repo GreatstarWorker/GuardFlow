@@ -94,6 +94,9 @@ func TestNewHubDefaults(t *testing.T) {
 	if len(hub.clients) != 0 {
 		t.Fatalf("expected no clients, got %d", len(hub.clients))
 	}
+	if hub.Summary().Total != 0 {
+		t.Fatalf("expected empty summary, got total=%d", hub.Summary().Total)
+	}
 }
 
 func TestHubStatusUpdate(t *testing.T) {
@@ -139,6 +142,11 @@ func TestHubBroadcastCopiesSummary(t *testing.T) {
 			t.Fatalf("expected deep copy id r1, got %q", got.ByType["scan"].Recent[0].ID)
 		}
 	default:
+	}
+
+	stored := hub.Summary()
+	if stored.ByType["scan"].Recent[0].ID != "r1" {
+		t.Fatalf("expected stored summary to keep original id, got %q", stored.ByType["scan"].Recent[0].ID)
 	}
 }
 
@@ -216,6 +224,13 @@ func TestHubServeHTTPRequiresFlusher(t *testing.T) {
 
 func TestHubServeHTTPInitialEvent(t *testing.T) {
 	hub := NewHub(50 * time.Millisecond)
+	hub.Broadcast(model.Summary{
+		Total:   2,
+		Anomaly: 1,
+		ByType: map[string]model.SummaryBucket{
+			"Attack": {Count: 1, Recent: []model.InferResult{{ID: "seed-1"}}},
+		},
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	request := httptest.NewRequest(http.MethodGet, "/stream", nil).WithContext(ctx)
 	recorder := newFlushRecorder()
@@ -242,6 +257,17 @@ func TestHubServeHTTPInitialEvent(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[0], "data: ") {
 		t.Fatalf("expected data prefix, got %q", lines[0])
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[0], "data: ")), &payload); err != nil {
+		t.Fatalf("unmarshal initial payload: %v", err)
+	}
+	summary, ok := payload["summary"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected summary object, got %#v", payload["summary"])
+	}
+	if summary["total"] != float64(2) {
+		t.Fatalf("expected initial summary total=2, got %v", summary["total"])
 	}
 }
 

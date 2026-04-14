@@ -14,6 +14,7 @@ type Hub struct {
 	mu                sync.RWMutex
 	clients           map[chan model.Summary]struct{}
 	status            model.DetectStatus
+	summary           model.Summary
 	heartbeatInterval time.Duration
 }
 
@@ -24,6 +25,7 @@ func NewHub(heartbeatInterval time.Duration) *Hub {
 	return &Hub{
 		clients:           map[chan model.Summary]struct{}{},
 		status:            model.StatusIdle,
+		summary:           model.Summary{ByType: map[string]model.SummaryBucket{}},
 		heartbeatInterval: heartbeatInterval,
 	}
 }
@@ -41,13 +43,27 @@ func (h *Hub) UpdateStatus(status model.DetectStatus) {
 	h.mu.Unlock()
 }
 
-func (h *Hub) Broadcast(summary model.Summary) {
+func (h *Hub) Summary() model.Summary {
 	h.mu.RLock()
-	defer h.mu.RUnlock()
+	summary := cloneSummary(h.summary)
+	h.mu.RUnlock()
+	return summary
+}
+
+func (h *Hub) Broadcast(summary model.Summary) {
+	copySummary := cloneSummary(summary)
+	h.mu.Lock()
+	h.summary = copySummary
+	clients := make([]chan model.Summary, 0, len(h.clients))
 	for ch := range h.clients {
-		copySummary := cloneSummary(summary)
+		clients = append(clients, ch)
+	}
+	h.mu.Unlock()
+
+	for _, ch := range clients {
+		broadcastSummary := cloneSummary(copySummary)
 		select {
-		case ch <- copySummary:
+		case ch <- broadcastSummary:
 		default:
 		}
 	}
@@ -96,7 +112,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	initial := h.Status()
 	initialPayload := map[string]any{
 		"status":  initial,
-		"summary": model.Summary{ByType: map[string]model.SummaryBucket{}},
+		"summary": h.Summary(),
 	}
 	if err := writeSSEData(w, flusher, initialPayload); err != nil {
 		return
