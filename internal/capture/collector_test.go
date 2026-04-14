@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -548,6 +549,55 @@ func TestNewCollectorDefaultCapture(t *testing.T) {
 	}
 	if _, ok := collector.capture.(*pcapCapture); !ok {
 		t.Fatalf("expected *pcapCapture, got %T", collector.capture)
+	}
+}
+
+func TestFlowRecordSanitizesNonFiniteFeatures(t *testing.T) {
+	session := &flowSession{
+		startTime:     time.Date(2026, 4, 14, 12, 0, 0, 0, time.UTC),
+		lastSeen:      time.Date(2026, 4, 14, 12, 0, 1, 0, time.UTC),
+		activeStart:   time.Date(2026, 4, 14, 12, 0, 0, 0, time.UTC),
+		originSrcIP:   "10.0.0.1",
+		originDstIP:   "10.0.0.2",
+		originSrcPort: 1234,
+		originDstPort: 443,
+		protocol:      "TCP",
+		totalPackets:  1,
+		totalBytes:    128,
+		fwdPackets:    1,
+		fwdBytes:      128,
+		packetLen: statsTracker{
+			count: 1,
+			sum:   128,
+			avg:   128,
+			m2:    math.NaN(),
+			min:   128,
+			max:   128,
+		},
+		fwdPktLen: statsTracker{
+			count: 1,
+			sum:   128,
+			avg:   128,
+			m2:    math.Inf(1),
+			min:   128,
+			max:   128,
+		},
+		bwdPktLen: statsTracker{},
+		flowIAT: statsTracker{
+			count: 1,
+			sum:   0,
+			avg:   0,
+			m2:    math.Inf(-1),
+			min:   0,
+			max:   0,
+		},
+	}
+
+	flow := session.toFlowRecord()
+	for key, value := range flow.Features {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			t.Fatalf("expected finite feature %s, got %v", key, value)
+		}
 	}
 }
 

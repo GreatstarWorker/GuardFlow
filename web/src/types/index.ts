@@ -32,8 +32,26 @@ export interface InferResult {
   src_ip: string
   /** 目标 IP 地址 */
   dst_ip: string
+  /** 源端口 */
+  src_port: number
+  /** 目标端口 */
+  dst_port: number
+  /** 协议 */
+  protocol: string
   /** 攻击类型 */
   attack_type: string
+  /** 引擎 1 分类标签 */
+  engine1_label: string
+  /** 引擎 1 分数 */
+  engine1_score: number
+  /** 引擎 2 分数 */
+  engine2_score: number | null
+  /** 最终判定 */
+  final_decision: 'known_attack' | 'suspect_attack' | 'unknown_suspect' | 'benign'
+  /** 处理动作 */
+  action: 'block' | 'alert' | 'pass'
+  /** 原因码 */
+  reason_code: string
   /** 是否为攻击流量 */
   is_attack: boolean
   /** 异常分数 (0-1) */

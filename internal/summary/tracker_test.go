@@ -27,13 +27,15 @@ func TestTrackerInitialSnapshot(t *testing.T) {
 func TestTrackerUpdateNonAttack(t *testing.T) {
 	tracker := NewTracker()
 	result := model.InferResult{
-		ID:        "flow-1",
-		Timestamp: time.Unix(100, 0),
-		SrcIP:     "10.0.0.1",
-		DstIP:     "10.0.0.2",
-		AttackType: "",
-		IsAttack:  false,
-		Score:     0.1,
+		ID:            "flow-1",
+		Timestamp:     time.Unix(100, 0),
+		SrcIP:         "10.0.0.1",
+		DstIP:         "10.0.0.2",
+		AttackType:    "normal",
+		FinalDecision: "benign",
+		Action:        "pass",
+		IsAttack:      false,
+		Score:         0.1,
 	}
 
 	summary := tracker.Update(result)
@@ -55,13 +57,15 @@ func TestTrackerUpdateAttackAndRecentTruncation(t *testing.T) {
 	attackType := "dos"
 	for i := 0; i < 6; i++ {
 		tracker.Update(model.InferResult{
-			ID:         "flow-" + string(rune('a'+i)),
-			Timestamp:  time.Unix(int64(100+i), 0),
-			SrcIP:      "10.0.0.1",
-			DstIP:      "10.0.0.2",
-			AttackType: attackType,
-			IsAttack:   true,
-			Score:      0.9,
+			ID:            "flow-" + string(rune('a'+i)),
+			Timestamp:     time.Unix(int64(100+i), 0),
+			SrcIP:         "10.0.0.1",
+			DstIP:         "10.0.0.2",
+			AttackType:    attackType,
+			FinalDecision: "known_attack",
+			Action:        "block",
+			IsAttack:      true,
+			Score:         0.9,
 		})
 	}
 
@@ -88,13 +92,15 @@ func TestTrackerSnapshotAndResultsAreCopies(t *testing.T) {
 	tracker := NewTracker()
 	attackType := "scan"
 	result := model.InferResult{
-		ID:         "flow-1",
-		Timestamp:  time.Unix(200, 0),
-		SrcIP:      "10.0.0.3",
-		DstIP:      "10.0.0.4",
-		AttackType: attackType,
-		IsAttack:   true,
-		Score:      0.8,
+		ID:            "flow-1",
+		Timestamp:     time.Unix(200, 0),
+		SrcIP:         "10.0.0.3",
+		DstIP:         "10.0.0.4",
+		AttackType:    attackType,
+		FinalDecision: "known_attack",
+		Action:        "block",
+		IsAttack:      true,
+		Score:         0.8,
 	}
 	tracker.Update(result)
 
@@ -117,5 +123,32 @@ func TestTrackerSnapshotAndResultsAreCopies(t *testing.T) {
 	}
 	if freshResults[0].ID != "flow-1" {
 		t.Fatalf("expected results to remain flow-1, got %s", freshResults[0].ID)
+	}
+}
+
+func TestTrackerCountsAlertAsAnomaly(t *testing.T) {
+	tracker := NewTracker()
+	result := model.InferResult{
+		ID:            "flow-alert",
+		Timestamp:     time.Unix(300, 0),
+		SrcIP:         "10.0.0.5",
+		DstIP:         "10.0.0.6",
+		AttackType:    "Unknown",
+		FinalDecision: "unknown_suspect",
+		Action:        "alert",
+		ReasonCode:    "E2_ANOMALY_DETECTED",
+		Score:         0.92,
+	}
+
+	summary := tracker.Update(result)
+	if summary.Total != 1 || summary.Anomaly != 1 {
+		t.Fatalf("expected alert to count as anomaly, got total=%d anomaly=%d", summary.Total, summary.Anomaly)
+	}
+	bucket, ok := summary.ByType["Unknown"]
+	if !ok {
+		t.Fatal("expected Unknown bucket")
+	}
+	if bucket.Count != 1 || len(bucket.Recent) != 1 {
+		t.Fatalf("expected alert bucket with one record, got count=%d len=%d", bucket.Count, len(bucket.Recent))
 	}
 }

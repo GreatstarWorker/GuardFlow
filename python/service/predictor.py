@@ -197,6 +197,15 @@ class Predictor:
             raise RuntimeError(f"{label} must be an integer") from exc
 
     @staticmethod
+    def _register_legacy_main_aliases(module: Any) -> None:
+        main_module = sys.modules.get("__main__")
+        if main_module is None:
+            return
+        for name in ("IdentityScaler", "SigmoidCalibrator", "ModelBundle"):
+            if not hasattr(main_module, name):
+                setattr(main_module, name, getattr(module, name))
+
+    @staticmethod
     def _prepare_model_imports() -> None:
         repo_root = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
         module_path = os.path.join(repo_root, "train_model.py")
@@ -206,6 +215,7 @@ class Predictor:
         if existing is not None:
             existing_path = getattr(existing, "__file__", "")
             if existing_path and os.path.realpath(existing_path) == module_path:
+                Predictor._register_legacy_main_aliases(existing)
                 return
             sys.modules.pop("train_model", None)
             raise RuntimeError("train_model module path mismatch")
@@ -218,6 +228,7 @@ class Predictor:
         sys.modules["train_model"] = module
         try:
             spec.loader.exec_module(module)
+            Predictor._register_legacy_main_aliases(module)
         except Exception:
             sys.modules.pop("train_model", None)
             raise

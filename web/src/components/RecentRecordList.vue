@@ -24,6 +24,23 @@ function formatTime(ts: string): string {
     return ts
   }
 }
+
+const decisionLabelMap: Record<string, string> = {
+  known_attack: '已拦截',
+  suspect_attack: '待复核',
+  unknown_suspect: '未知可疑',
+  benign: '放行'
+}
+
+function decisionLabel(decision: string): string {
+  return decisionLabelMap[decision] ?? decision
+}
+
+function decisionClass(decision: string): string {
+  if (decision === 'known_attack') return 'decision--block'
+  if (decision === 'suspect_attack' || decision === 'unknown_suspect') return 'decision--alert'
+  return 'decision--pass'
+}
 </script>
 
 <template>
@@ -33,23 +50,35 @@ function formatTime(ts: string): string {
       <thead>
         <tr>
           <th>时间</th>
-          <th>源 IP</th>
-          <th>目标 IP</th>
+          <th>链路</th>
+          <th>决策</th>
           <th>分数</th>
-          <th>攻击类型</th>
+          <th>类型</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="record in displayRecords" :key="record.id">
           <td class="time">{{ formatTime(record.ts) }}</td>
-          <td class="ip">{{ record.src_ip }}</td>
-          <td class="ip">{{ record.dst_ip }}</td>
+          <td class="endpoint">
+            <div class="endpoint__line">{{ record.src_ip }}:{{ record.src_port }}</div>
+            <div class="endpoint__line endpoint__line--muted">
+              {{ record.dst_ip }}:{{ record.dst_port }} · {{ record.protocol }}
+            </div>
+          </td>
+          <td>
+            <span class="decision" :class="decisionClass(record.final_decision)">
+              {{ decisionLabel(record.final_decision) }}
+            </span>
+          </td>
           <td>
             <span class="score" :class="scoreClass(record.score)">
               {{ (record.score * 100).toFixed(1) }}
             </span>
           </td>
-          <td class="attack-type">{{ record.attack_type }}</td>
+          <td class="attack-type">
+            <div>{{ record.attack_type }}</div>
+            <div class="attack-type__reason">{{ record.reason_code }}</div>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -105,9 +134,17 @@ function formatTime(ts: string): string {
   color: #64748b;
 }
 
-.ip {
+.endpoint {
+  min-width: 220px;
+}
+
+.endpoint__line {
   font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 12px;
+}
+
+.endpoint__line--muted {
+  color: #64748b;
 }
 
 .score {
@@ -133,13 +170,38 @@ function formatTime(ts: string): string {
   color: #22c55e;
 }
 
-.attack-type {
+.decision {
   display: inline-block;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 999px;
   font-size: 12px;
-  background: #f1f5f9;
+  font-weight: 600;
+}
+
+.decision--block {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.decision--alert {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.decision--pass {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.attack-type {
+  font-size: 12px;
   color: #475569;
+}
+
+.attack-type__reason {
+  margin-top: 2px;
+  color: #94a3b8;
+  font-size: 11px;
 }
 
 .record-list__empty {

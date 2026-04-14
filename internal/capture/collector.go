@@ -564,6 +564,7 @@ func (s *flowSession) toFlowRecord() model.FlowRecord {
 		"init_fwd_win_bytes": float64(s.initFwdWindow),
 		"init_bwd_win_bytes": float64(s.initBwdWindow),
 	}
+	sanitizeFeatureMap(features)
 
 	return model.FlowRecord{
 		ID:          flowID(s),
@@ -651,11 +652,19 @@ func (s statsTracker) variance() float64 {
 	if s.count == 0 {
 		return 0
 	}
-	return s.m2 / float64(s.count)
+	variance := s.m2 / float64(s.count)
+	if variance < 0 && variance > -1e-9 {
+		return 0
+	}
+	return variance
 }
 
 func (s statsTracker) stdDev() float64 {
-	return math.Sqrt(s.variance())
+	variance := s.variance()
+	if variance <= 0 {
+		return 0
+	}
+	return math.Sqrt(variance)
 }
 
 func (s statsTracker) minValue() float64 {
@@ -687,6 +696,22 @@ func rate(total float64, durationMillis float64) float64 {
 		return 0
 	}
 	return total / (durationMillis / 1000)
+}
+
+func sanitizeFeatureMap(features map[string]float64) {
+	for key, value := range features {
+		features[key] = sanitizeFloat(value)
+	}
+}
+
+func sanitizeFloat(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0
+	}
+	if value == 0 {
+		return 0
+	}
+	return value
 }
 
 func protocolCode(protocol string) float64 {

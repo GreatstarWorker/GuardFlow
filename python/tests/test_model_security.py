@@ -478,3 +478,15 @@ def test_preflight_returns_runtime_contract_in_mock_mode():
     assert payload["parsed_topic"] == "guardflow.parsed.flows"
     assert payload["result_topic"] == "guardflow.infer.results"
     assert payload["dlq_topic"] == "guardflow.infer.results.dlq"
+
+
+def test_prepare_model_imports_registers_legacy_main_aliases():
+    env = _base_env()
+    module = _reload_predictor(env)
+    module.Predictor._prepare_model_imports()
+
+    main_module = sys.modules.get("__main__")
+    assert main_module is not None
+    assert hasattr(main_module, "IdentityScaler")
+    assert hasattr(main_module, "SigmoidCalibrator")
+    assert hasattr(main_module, "ModelBundle")
