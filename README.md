@@ -17,7 +17,7 @@
 2. (Optional) Set `CONFIG_PATH` to point to a custom config file (default: `config.json`).
 3. Start services: `./start.sh`.
 4. Start detection: `POST /api/detect/start`.
-5. Stop detection: `POST /api/detect/stop`, then `kill <python_pid> <go_pid>`.
+5. Stop detection: `POST /api/detect/stop`, then press `Ctrl+C` in the `./start.sh` terminal to let the script shut down Python, Go, and frontend together.
 
 ## Configuration
 
@@ -31,6 +31,7 @@
 | `KAFKA_GROUP_ID` | Go 消费者组 | `guardflow-go` | env > 默认 |
 | `CAPTURE_DEVICE` | 抓包网卡 | `en0` | env > 默认 |
 | `RESULT_LOG_PATH` | 结果日志路径 | `result/result.log` | env > config.json > 默认 |
+| `ALERT_LOG_PATH` | 告警结果日志路径 | `result/alerts.jsonl` | env > config.json > 默认 |
 | `CONFIG_PATH` | Go 配置文件路径（用于 kafka/心跳/日志默认值） | `config.json` | env > 默认 |
 | `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow_xgboost_phase3_a6.pkl`（`start.sh` 默认） | env > 默认 |
 | `MODEL_SHA256` | Python 模型 SHA256 | 空（MOCK=1 时可空） | env > 默认 |
@@ -60,7 +61,7 @@ export FEATURE_KEYS=flow_duration,fwd_pkts,bwd_pkts,flow_pkts,...,protocol,dst_p
 
 ### 启动脚本说明
 
-`start.sh` 会预先刷新 sudo 缓存，并保持 sudo 会话存活；启动前会将环境变量透传给 Python/Go（Go 使用 `sudo -E`）。如发现 `result.log` 已存在，会先备份到 `result/backup/` 后再启动。
+`start.sh` 会预先刷新 sudo 缓存，并保持 sudo 会话存活；启动前会自动选择同时具备 `kafka-python` 与 `xgboost` 的 Python 解释器，执行 predictor `--preflight` 检查，然后将环境变量透传给 Python/Go（Go 使用 `sudo -E`）。
 
 ### 模型训练与数据获取
 
@@ -201,20 +202,23 @@ Phase-4 的在线推理验证、PCAP 回放、压力观察与回滚演练请参�
 
 - [docs/phase4-online-validation-2026-04-14.md](/Users/greatstarwoker/code/github/GreatstarWorker/GuardFlow/docs/phase4-online-validation-2026-04-14.md:1)
 
-推荐先执行：
-
-```bash
-./.venv/bin/python -m python.service.predictor --preflight
-```
-
-如果 `./.venv` 缺少 `kafka-python`，请改用已经安装完整运行时依赖的 `python3` 或其它解释器；`start.sh` 会自动选择同时具备 `kafka-python` 与 `xgboost` 的解释器。
-
-确认模型路径、SHA256、active features 与 Kafka topics 后再启动：
-
-```bash
-./start.sh
-```
+如需单独排查 `predictor`，请直接参考该在线验证手册中的手工预检查与分开启动步骤。
 
 ### 前端开发
 
-The Vite dev server defaults to port 5173 but will automatically switch to another port (e.g. 5174) if 5173 is in use. Check the console output for the actual URL.
+前端开发默认使用 Vite：
+
+```bash
+cd web
+npm run dev
+```
+
+当前开发服务器默认监听 `5173`，并将 `/api` 请求代理到 `http://localhost:8080`，因此单独联调前端时需要先启动 Go 后端。
+
+常用命令：
+
+```bash
+cd web
+npm run type-check
+npm run build
+```
