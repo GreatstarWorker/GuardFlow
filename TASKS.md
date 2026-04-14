@@ -13,5 +13,5 @@
 
 | UID | 简述 | 创建时间 | 分支名 | 开发状态 | 设计方案 | 计划 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | 检测模块升级双引擎架构 | 2026-04-11 | feature/dual-engine-architecture | 进行中 | [查看](./TASKS/开发任务-(UID: 1)/proposal.md) | [查看](./TASKS/开发任务-(UID: 1)/plan.md) |
+| 1 | 检测模块升级双引擎架构 | 2026-04-11 | feature/dual-engine-architecture | 已完成（已合并 / 已打标签） | [查看](./TASKS/开发任务-(UID: 1)/proposal.md) | [查看](./TASKS/开发任务-(UID: 1)/plan.md) |
 | 2 | Engine1 Infilteration FNR 模型效果攻坚 | 2026-04-12 | feature/infilteration-fnr-optimization | 已完成（结项） | [查看](./TASKS/开发任务-(UID: 2)/proposal.md) | [查看](./TASKS/开发任务-(UID: 2)/plan.md) |
