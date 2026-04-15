@@ -21,10 +21,10 @@ GuardFlow is a real-time network traffic anomaly detection system. The project i
 
 1. **Go Backend**: Responsible for capturing raw network packets, parsing them into flows, interacting with Kafka, and providing a REST API and Server-Sent Events (SSE) stream for the frontend.
     * **Key Technologies**: Go, `gopacket` (packet capture), `sarama` (Kafka client).
-    * **Core Endpoints**: `/api/detect/stream`, `/api/detect/summary`, `/api/detect/start`, `/api/detect/pause`, `/api/detect/stop`.
-2. **Python Machine Learning Service**: Responsible for training machine learning models on network flow data (e.g., CSE-CIC-IDS2018 dataset) and performing real-time inference on the parsed flows received via Kafka to detect anomalies.
-    * **Key Technologies**: Python 3.10+, `scikit-learn` (ML), `kafka-python` (Kafka client).
-    * **Model**: Uses a pre-trained model (`guardflow_phase3.pkl`) with SHA256 validation for security.
+    * **Core Endpoints**: `/api/detect/stream`, `/api/detect/summary`, `/api/detect/status`, `/api/detect/start`, `/api/detect/pause`, `/api/detect/stop`.
+2. **Python Machine Learning Service**: Responsible for training machine learning models on network flow data (e.g., CSE-CIC-IDS2018 dataset) and performing real-time inference on the parsed flows received via Kafka to detect anomalies. It implements a **Hybrid Dual-Engine Architecture** (Engine 1: Supervised XGBoost for known attacks, Engine 2: Unsupervised anomaly detection for unknown threats).
+    * **Key Technologies**: Python 3.10+, `xgboost` (ML), `scikit-learn` (ML), `kafka-python` (Kafka client).
+    * **Model**: Uses a pre-trained model bundle (e.g., `guardflow_xgboost_phase3_a6.pkl`) with SHA256 validation for security.
 3. **Web Frontend**: A real-time dashboard that consumes the SSE stream from the Go backend to display detection results, attack types, and system statistics.
     * **Key Technologies**: Vue 3, TypeScript, Vite.
 
@@ -33,7 +33,7 @@ GuardFlow is a real-time network traffic anomaly detection system. The project i
 The system relies on Apache Kafka as a central message broker:
 * **Go Backend** captures packets and produces to `guardflow.raw.packets` (or parses them directly).
 * **Go/Python** components produce and consume parsed flow features via `guardflow.parsed.flows`.
-* **Python Service** consumes parsed flows, performs inference, and produces results to `guardflow.infer.results`.
+* **Python Service** consumes parsed flows, performs cascade inference (Dual-Engine), and produces results to `guardflow.infer.results` (and errors to `guardflow.infer.results.dlq`).
 * **Go Backend** consumes the inference results and broadcasts them to connected frontend clients via SSE.
 
 ## Building and Running
@@ -44,21 +44,14 @@ The system relies on Apache Kafka as a central message broker:
 * **Python**: Version 3.10+.
 * **Node.js**: For the frontend.
 
-### Starting the Backend Services
-The project includes a unified startup script that handles starting both the Go and Python services. Note that the Go packet capture requires elevated privileges.
+### Starting the Services
+The project includes a unified startup script that handles starting the Go backend, Python service, and Web frontend together. Note that the Go packet capture requires elevated privileges.
 
 ```bash
 # From the project root
 ./start.sh
 ```
-
-### Starting the Frontend
-```bash
-cd web
-npm install
-npm run dev
-```
-The Vite development server will start (defaulting to port 5173).
+The Vite development server will start alongside the backend services (defaulting to port 5173).
 
 ### Python Environment and Training
 To manage the Python environment and run training scripts:
@@ -76,8 +69,8 @@ python train_model.py \
   --ids2018-days Wednesday-21-02-2018 Thursday-22-02-2018 \
   --download auto \
   --sample-rate 0.01 \
-  --output ../python/model/guardflow.pkl \
-  --metadata-output ../python/model/guardflow_metadata.json \
+  --output ../python/model/guardflow_xgboost_phase3_a6.pkl \
+  --metadata-output ../python/model/guardflow_xgboost_phase3_a6_metadata.json \
   --config ../config.json
 ```
 
