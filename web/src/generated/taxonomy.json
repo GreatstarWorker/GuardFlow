@@ -1,0 +1,51 @@
+[
+  {
+    "key": "dos_hulk",
+    "label": "DoS Hulk",
+    "family": "DoS",
+    "color": "color-dos",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "dos_slowhttptest",
+    "label": "DoS SlowHTTPTest",
+    "family": "DoS",
+    "color": "color-dos",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "bot",
+    "label": "Botnet",
+    "family": "Botnet",
+    "color": "color-bot",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "infilteration",
+    "label": "Infilteration",
+    "family": "Infilteration",
+    "color": "color-infilteration",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "brute_force",
+    "label": "Brute Force",
+    "family": "Brute Force",
+    "color": "color-brute",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "attack_uncertain",
+    "label": "Known Attack Pending Classification",
+    "family": "Generic Attack",
+    "color": "color-warning",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "unknown_anomaly",
+    "label": "Unknown Anomaly",
+    "family": "Unknown Threat",
+    "color": "color-unknown",
+    "fallback": "unknown_anomaly"
+  }
+]

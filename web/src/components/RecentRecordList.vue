@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { FinalDecision, ReasonCode, RecentRecordListProps } from '@/types'
+import { getAttackTypeColorClass, getAttackTypeFamily, getAttackTypeLabel } from '@/utils/taxonomy'
 
 const props = defineProps<RecentRecordListProps>()
 
@@ -53,6 +54,18 @@ function decisionClass(decision: FinalDecision): string {
 function reasonCodeLabel(reasonCode: ReasonCode): string {
   return reasonCodeLabelMap[reasonCode]
 }
+
+function attackTypeLabel(attackType: string): string {
+  return getAttackTypeLabel(attackType)
+}
+
+function attackTypeFamily(attackType: string): string {
+  return getAttackTypeFamily(attackType)
+}
+
+function attackTypeClass(attackType: string): string {
+  return getAttackTypeColorClass(attackType)
+}
 </script>
 
 <template>
@@ -88,8 +101,12 @@ function reasonCodeLabel(reasonCode: ReasonCode): string {
             </span>
           </td>
           <td class="attack-type">
-            <div>{{ record.attack_type }}</div>
-            <div class="attack-type__reason">{{ reasonCodeLabel(record.reason_code) }}</div>
+            <span class="attack-type__label" :class="attackTypeClass(record.attack_type)">
+              {{ attackTypeLabel(record.attack_type) }}
+            </span>
+            <div class="attack-type__reason">
+              {{ attackTypeFamily(record.attack_type) }} · {{ reasonCodeLabel(record.reason_code) }}
+            </div>
           </td>
         </tr>
       </tbody>
@@ -210,10 +227,57 @@ function reasonCodeLabel(reasonCode: ReasonCode): string {
   color: #475569;
 }
 
+.attack-type__label {
+  display: inline-block;
+  max-width: 180px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .attack-type__reason {
   margin-top: 2px;
   color: #94a3b8;
   font-size: 11px;
+}
+
+.attack-type__label.color-dos {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.attack-type__label.color-bot {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.attack-type__label.color-infilteration {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.attack-type__label.color-brute {
+  background: #fce7f3;
+  color: #be185d;
+}
+
+.attack-type__label.color-warning {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.attack-type__label.color-unknown {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.attack-type__label.color-normal {
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .record-list__empty {

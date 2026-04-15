@@ -38,22 +38,23 @@ type FlowRecord struct {
 }
 
 type InferResult struct {
-	ID            string    `json:"id"`
-	Timestamp     time.Time `json:"ts"`
-	SrcIP         string    `json:"src_ip"`
-	DstIP         string    `json:"dst_ip"`
-	SrcPort       uint16    `json:"src_port"`
-	DstPort       uint16    `json:"dst_port"`
-	Protocol      string    `json:"protocol"`
-	AttackType    string    `json:"attack_type"`
-	Engine1Label  string    `json:"engine1_label"`
-	Engine1Score  float64   `json:"engine1_score"`
-	Engine2Score  *float64  `json:"engine2_score"`
-	FinalDecision string    `json:"final_decision"`
-	Action        string    `json:"action"`
-	ReasonCode    string    `json:"reason_code"`
-	IsAttack      bool      `json:"is_attack"`
-	Score         float64   `json:"score"`
+	ID        string    `json:"id"`
+	Timestamp time.Time `json:"ts"`
+	SrcIP     string    `json:"src_ip"`
+	DstIP     string    `json:"dst_ip"`
+	SrcPort   uint16    `json:"src_port"`
+	DstPort   uint16    `json:"dst_port"`
+	Protocol  string    `json:"protocol"`
+	// AttackType is a taxonomy canonical key after ingress normalization.
+	AttackType    string   `json:"attack_type"`
+	Engine1Label  string   `json:"engine1_label"`
+	Engine1Score  float64  `json:"engine1_score"`
+	Engine2Score  *float64 `json:"engine2_score"`
+	FinalDecision string   `json:"final_decision"`
+	Action        string   `json:"action"`
+	ReasonCode    string   `json:"reason_code"`
+	IsAttack      bool     `json:"is_attack"`
+	Score         float64  `json:"score"`
 }
 
 func (r InferResult) IsAlerting() bool {
@@ -71,7 +72,7 @@ func (r InferResult) BucketKey() string {
 	if !r.IsAlerting() {
 		return ""
 	}
-	if r.AttackType != "" && r.AttackType != "normal" {
+	if r.AttackType != "" && r.AttackType != AttackTypeNormal {
 		return r.AttackType
 	}
 	if r.FinalDecision != "" && r.FinalDecision != "benign" {

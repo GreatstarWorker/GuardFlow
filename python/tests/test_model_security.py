@@ -166,9 +166,72 @@ def test_predictor_emits_known_attack_contract():
     assert result.final_decision == "known_attack"
     assert result.action == "block"
     assert result.reason_code == "E1_HIGH_CONFIDENCE"
-    assert result.attack_type == "Attack"
+    assert result.attack_type == "attack_uncertain"
     assert result.is_attack is True
     assert result.score == 0.9
+
+
+def test_predictor_uses_attack_classifier_for_known_attack():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Model:
+        def predict_proba(self, vectors):
+            return [[0.1, 0.9] for _ in vectors]
+
+    class _AttackClassifier:
+        def predict_proba(self, vectors):
+            return [[0.1, 0.9] for _ in vectors]
+
+    predictor.model = _Model()
+    predictor.attack_classifier_model = _AttackClassifier()
+    predictor.attack_classifier_label_mapping = {"0": "bot", "1": "dos_hulk"}
+    predictor.attack_classifier_thresholds = {"default": 0.85}
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.0,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.final_decision == "known_attack"
+    assert result.action == "block"
+    assert result.attack_type == "dos_hulk"
+
+
+def test_predictor_outbound_whitelist_falls_back_for_invalid_attack_type(caplog):
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Model:
+        def predict_proba(self, vectors):
+            return [[0.1, 0.9] for _ in vectors]
+
+    class _AttackClassifier:
+        def predict_proba(self, vectors):
+            return [[0.95] for _ in vectors]
+
+    predictor.model = _Model()
+    predictor.attack_classifier_model = _AttackClassifier()
+    predictor.attack_classifier_label_mapping = {"0": "not_registered"}
+    predictor.attack_classifier_thresholds = {"default": 0.85}
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.0,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    with caplog.at_level("ERROR", logger="guardflow.predictor"):
+        result = predictor.predict(_flow_record())
+
+    assert result.final_decision == "known_attack"
+    assert result.attack_type == "attack_uncertain"
+    assert "not in taxonomy allowlist" in caplog.text
 
 
 def test_predictor_emits_suspect_attack_contract():
@@ -194,7 +257,7 @@ def test_predictor_emits_suspect_attack_contract():
     assert result.final_decision == "suspect_attack"
     assert result.action == "alert"
     assert result.reason_code == "E1_LOW_CONFIDENCE_SUSPECT"
-    assert result.attack_type == "Attack"
+    assert result.attack_type == "attack_uncertain"
     assert result.is_attack is False
     assert result.score == 0.7
 
@@ -230,7 +293,7 @@ def test_predictor_routes_to_engine2_unknown_suspect():
     assert result.final_decision == "unknown_suspect"
     assert result.action == "alert"
     assert result.reason_code == "E2_ANOMALY_DETECTED"
-    assert result.attack_type == "Unknown"
+    assert result.attack_type == "unknown_anomaly"
     assert result.is_attack is False
     assert result.score == 0.9
 
@@ -460,6 +523,100 @@ def test_rejects_invalid_active_feature_keys_subset():
         raise AssertionError("expected active_feature_keys subset failure")
 
 
+def test_attack_classifier_contract_requires_four_fields():
+    env = _base_env()
+    module = _reload_predictor(env)
+    allowed = module.Predictor._load_taxonomy_keys(module.TAXONOMY_PATH)
+
+    class _Model:
+        attack_classifier_feature_keys = []
+        attack_classifier_label_mapping = {}
+        attack_classifier_thresholds = {"default": 0.85}
+
+    try:
+        module.Predictor._validate_attack_classifier_contract(_Model(), ["f1", "f2"], allowed)
+    except RuntimeError as exc:
+        assert "attack_classifier_model" in str(exc)
+    else:
+        raise AssertionError("expected missing attack_classifier_model failure")
+
+
+def test_attack_classifier_contract_rejects_non_callable_model():
+    env = _base_env()
+    module = _reload_predictor(env)
+    allowed = module.Predictor._load_taxonomy_keys(module.TAXONOMY_PATH)
+
+    class _Model:
+        attack_classifier_model = object()
+        attack_classifier_feature_keys = []
+        attack_classifier_label_mapping = {}
+        attack_classifier_thresholds = {"default": 0.85}
+
+    try:
+        module.Predictor._validate_attack_classifier_contract(_Model(), ["f1", "f2"], allowed)
+    except RuntimeError as exc:
+        assert "predict_proba" in str(exc)
+    else:
+        raise AssertionError("expected attack classifier predict_proba failure")
+
+
+def test_attack_classifier_contract_rejects_feature_keys_outside_active_subset():
+    env = _base_env()
+    module = _reload_predictor(env)
+    allowed = module.Predictor._load_taxonomy_keys(module.TAXONOMY_PATH)
+
+    class _Model:
+        attack_classifier_model = None
+        attack_classifier_feature_keys = ["f3"]
+        attack_classifier_label_mapping = {}
+        attack_classifier_thresholds = {"default": 0.85}
+
+    try:
+        module.Predictor._validate_attack_classifier_contract(_Model(), ["f1", "f2"], allowed)
+    except RuntimeError as exc:
+        assert "subset" in str(exc).lower()
+    else:
+        raise AssertionError("expected attack classifier feature subset failure")
+
+
+def test_attack_classifier_contract_rejects_invalid_mapping_target():
+    env = _base_env()
+    module = _reload_predictor(env)
+    allowed = module.Predictor._load_taxonomy_keys(module.TAXONOMY_PATH)
+
+    class _Model:
+        attack_classifier_model = None
+        attack_classifier_feature_keys = []
+        attack_classifier_label_mapping = {"0": "not_registered"}
+        attack_classifier_thresholds = {"default": 0.85}
+
+    try:
+        module.Predictor._validate_attack_classifier_contract(_Model(), ["f1", "f2"], allowed)
+    except RuntimeError as exc:
+        assert "taxonomy" in str(exc).lower()
+    else:
+        raise AssertionError("expected attack classifier mapping taxonomy failure")
+
+
+def test_attack_classifier_contract_rejects_missing_default_threshold():
+    env = _base_env()
+    module = _reload_predictor(env)
+    allowed = module.Predictor._load_taxonomy_keys(module.TAXONOMY_PATH)
+
+    class _Model:
+        attack_classifier_model = None
+        attack_classifier_feature_keys = []
+        attack_classifier_label_mapping = {}
+        attack_classifier_thresholds = {}
+
+    try:
+        module.Predictor._validate_attack_classifier_contract(_Model(), ["f1", "f2"], allowed)
+    except RuntimeError as exc:
+        assert "default" in str(exc)
+    else:
+        raise AssertionError("expected attack classifier default threshold failure")
+
+
 def test_preflight_returns_runtime_contract_in_mock_mode():
     env = _base_env() | {
         "KAFKA_ADDR": "localhost:9092",
@@ -475,6 +632,10 @@ def test_preflight_returns_runtime_contract_in_mock_mode():
     assert payload["thresholds"]["engine1_high_threshold"] == 0.5
     assert payload["label_mapping"] == {"0": "Benign", "1": "Attack"}
     assert payload["engine2_enabled"] is False
+    assert payload["attack_classifier_enabled"] is False
+    assert payload["attack_classifier_feature_keys"] == []
+    assert payload["attack_classifier_label_mapping"] == {}
+    assert payload["attack_classifier_thresholds"] == {"default": 0.85}
     assert payload["parsed_topic"] == "guardflow.parsed.flows"
     assert payload["result_topic"] == "guardflow.infer.results"
     assert payload["dlq_topic"] == "guardflow.infer.results.dlq"

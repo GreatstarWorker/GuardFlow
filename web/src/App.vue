@@ -14,16 +14,62 @@ import { start, pause, stop } from '@/api/client'
 import ControlPanel from '@/components/ControlPanel.vue'
 import StatsOverview from '@/components/StatsOverview.vue'
 import AttackTypeCard from '@/components/AttackTypeCard.vue'
-import type { SummaryBucket } from '@/types'
+import type { InferResult, SummaryBucket } from '@/types'
+import {
+  getAttackTypeColorClass,
+  getAttackTypeFamily,
+  normalizeAttackType
+} from '@/utils/taxonomy'
 
 const { status, summary, connected, error } = useDetectStream()
 
+interface GroupedAttackBucket {
+  key: string
+  attackType: string
+  family: string
+  colorClass: string
+  bucket: SummaryBucket
+}
+
 /**
- * 按异常类型分组的统计数据条目
+ * 按 taxonomy family 聚合异常类型桶。
  */
-const attackEntries = computed<[string, SummaryBucket][]>(() =>
-  Object.entries(summary.value.byType)
-)
+function groupBucketsByFamily(byType: Record<string, SummaryBucket>): GroupedAttackBucket[] {
+  const grouped = new Map<string, GroupedAttackBucket>()
+
+  for (const [attackType, bucket] of Object.entries(byType)) {
+    const canonicalType = normalizeAttackType(attackType)
+    const family = getAttackTypeFamily(canonicalType)
+    const existing = grouped.get(family)
+    const recent = existing ? [...existing.bucket.recent, ...bucket.recent] : [...bucket.recent]
+    recent.sort((a: InferResult, b: InferResult) => {
+      const aTime = Date.parse(a.ts)
+      const bTime = Date.parse(b.ts)
+      return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime)
+    })
+
+    if (existing) {
+      existing.bucket.count += bucket.count
+      existing.bucket.recent = recent.slice(0, 5)
+      continue
+    }
+
+    grouped.set(family, {
+      key: family,
+      attackType: canonicalType,
+      family,
+      colorClass: getAttackTypeColorClass(canonicalType),
+      bucket: {
+        count: bucket.count,
+        recent: recent.slice(0, 5)
+      }
+    })
+  }
+
+  return [...grouped.values()].sort((a, b) => b.bucket.count - a.bucket.count)
+}
+
+const attackEntries = computed<GroupedAttackBucket[]>(() => groupBucketsByFamily(summary.value.byType))
 
 /**
  * 获取 API 错误的可读消息
@@ -121,10 +167,12 @@ const hasAttacks = computed<boolean>(() => attackEntries.value.length > 0)
         <h2 class="app__section-title">异常类型分布</h2>
         <div v-if="hasAttacks" class="app__attack-grid">
           <AttackTypeCard
-            v-for="[attackType, bucket] in attackEntries"
-            :key="attackType"
-            :attack-type="attackType"
-            :bucket="bucket"
+            v-for="entry in attackEntries"
+            :key="entry.key"
+            :attack-type="entry.attackType"
+            :family="entry.family"
+            :color-class="entry.colorClass"
+            :bucket="entry.bucket"
           />
         </div>
         <div v-else class="app__empty">

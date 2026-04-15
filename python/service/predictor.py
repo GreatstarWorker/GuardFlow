@@ -40,6 +40,13 @@ MODEL_OWNER_UID = os.getenv("MODEL_OWNER_UID", "").strip()
 MODEL_OWNER_GID = os.getenv("MODEL_OWNER_GID", "").strip()
 FEATURE_KEYS = [key.strip() for key in os.getenv("FEATURE_KEYS", "").split(",") if key.strip()]
 MOCK_MODE = os.getenv("MOCK", "0").strip() == "1"
+TAXONOMY_PATH = os.getenv(
+    "TAXONOMY_PATH",
+    os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "taxonomy.json")),
+)
+ATTACK_TYPE_UNCERTAIN = "attack_uncertain"
+UNKNOWN_ANOMALY = "unknown_anomaly"
+BENIGN_ATTACK_TYPE = "normal"
 
 logging.basicConfig(level=logging.INFO)
 LOGGER = logging.getLogger("guardflow.predictor")
@@ -66,6 +73,11 @@ class InferResult:
 
 
 class MockModel:
+    attack_classifier_model = None
+    attack_classifier_feature_keys: list[str] = []
+    attack_classifier_label_mapping: dict[str, str] = {}
+    attack_classifier_thresholds = {"default": 0.85}
+
     def predict_proba(self, vectors: list[list[float]]) -> list[list[float]]:
         results: list[list[float]] = []
         for vector in vectors:
@@ -88,6 +100,12 @@ class Predictor:
         self.label_mapping = self._label_mapping_from_model(model)
         self.engine2_model = getattr(model, "engine2_model", None)
         self.engine2_scaler = getattr(model, "engine2_scaler", None)
+        self.allowed_attack_types = self._load_taxonomy_keys(TAXONOMY_PATH)
+        self._validate_attack_classifier_contract(model, active_feature_keys, self.allowed_attack_types)
+        self.attack_classifier_model = getattr(model, "attack_classifier_model", None)
+        self.attack_classifier_feature_keys = list(getattr(model, "attack_classifier_feature_keys", []))
+        self.attack_classifier_label_mapping = self._attack_classifier_label_mapping_from_model(model)
+        self.attack_classifier_thresholds = self._attack_classifier_thresholds_from_model(model)
 
     @staticmethod
     def _active_feature_keys_from_model(model: Any) -> list[str]:
@@ -138,6 +156,83 @@ class Predictor:
             mapping["0"] = "Benign"
         return mapping
 
+    @staticmethod
+    def _attack_classifier_label_mapping_from_model(model: Any) -> dict[str, str]:
+        raw_mapping = getattr(model, "attack_classifier_label_mapping")
+        if not isinstance(raw_mapping, dict):
+            raise RuntimeError("model attack_classifier_label_mapping must be a dict")
+        return {str(key): str(value) for key, value in raw_mapping.items()}
+
+    @staticmethod
+    def _attack_classifier_thresholds_from_model(model: Any) -> dict[str, float]:
+        raw_thresholds = getattr(model, "attack_classifier_thresholds")
+        if not isinstance(raw_thresholds, dict):
+            raise RuntimeError("model attack_classifier_thresholds must be a dict")
+        value = raw_thresholds.get("default")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise RuntimeError("model attack_classifier_thresholds.default must be numeric")
+        return {"default": float(value)}
+
+    @staticmethod
+    def _load_taxonomy_keys(path: str) -> set[str]:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                items = json.load(handle)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"failed to load taxonomy: {exc}") from exc
+        if not isinstance(items, list):
+            raise RuntimeError("taxonomy must be a list")
+        allowed: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+                raise RuntimeError("taxonomy items must contain string key")
+            allowed.add(item["key"])
+        if ATTACK_TYPE_UNCERTAIN not in allowed or UNKNOWN_ANOMALY not in allowed:
+            raise RuntimeError("taxonomy must include fallback attack types")
+        return allowed
+
+    @classmethod
+    def _validate_attack_classifier_contract(
+        cls,
+        model: Any,
+        active_feature_keys: list[str],
+        allowed_attack_types: set[str],
+    ) -> dict[str, Any]:
+        required_fields = (
+            "attack_classifier_model",
+            "attack_classifier_feature_keys",
+            "attack_classifier_label_mapping",
+            "attack_classifier_thresholds",
+        )
+        for field_name in required_fields:
+            if not hasattr(model, field_name):
+                raise RuntimeError(f"model {field_name} is required")
+
+        classifier_model = getattr(model, "attack_classifier_model")
+        if classifier_model is not None and not hasattr(classifier_model, "predict_proba"):
+            raise RuntimeError("model attack_classifier_model must support predict_proba when configured")
+
+        raw_feature_keys = getattr(model, "attack_classifier_feature_keys")
+        if not isinstance(raw_feature_keys, list):
+            raise RuntimeError("model attack_classifier_feature_keys must be a list")
+        attack_feature_keys = [str(key) for key in raw_feature_keys]
+        unknown_keys = [key for key in attack_feature_keys if key not in active_feature_keys]
+        if unknown_keys:
+            raise RuntimeError("model attack_classifier_feature_keys must be a subset of active_feature_keys")
+
+        label_mapping = cls._attack_classifier_label_mapping_from_model(model)
+        for label in label_mapping.values():
+            if label not in allowed_attack_types:
+                raise RuntimeError(f"model attack_classifier_label_mapping target {label!r} is not in taxonomy")
+
+        thresholds = cls._attack_classifier_thresholds_from_model(model)
+        return {
+            "attack_classifier_enabled": classifier_model is not None,
+            "attack_classifier_feature_keys": attack_feature_keys,
+            "attack_classifier_label_mapping": label_mapping,
+            "attack_classifier_thresholds": thresholds,
+        }
+
     @classmethod
     def load_and_validate(cls, model_path: str, model_dir: str, expected_hash: str) -> tuple[Any, list[str]]:
         model_path_real = os.path.realpath(model_path)
@@ -166,6 +261,12 @@ class Predictor:
         if not KAFKA_AVAILABLE:
             raise RuntimeError("kafka-python is required for runtime")
         model, active_feature_keys = cls.load_and_validate(model_path, model_dir, expected_hash)
+        allowed_attack_types = cls._load_taxonomy_keys(TAXONOMY_PATH)
+        attack_classifier_contract = cls._validate_attack_classifier_contract(
+            model,
+            active_feature_keys,
+            allowed_attack_types,
+        )
         model_path_real = os.path.realpath(model_path)
         return {
             "model_path": model_path_real,
@@ -174,6 +275,7 @@ class Predictor:
             "thresholds": cls._thresholds_from_model(model),
             "label_mapping": cls._label_mapping_from_model(model),
             "engine2_enabled": getattr(model, "engine2_model", None) is not None,
+            **attack_classifier_contract,
             "mock_mode": MOCK_MODE,
             "model_type": type(model).__name__,
             "kafka_addr": BOOTSTRAP,
@@ -201,7 +303,7 @@ class Predictor:
         main_module = sys.modules.get("__main__")
         if main_module is None:
             return
-        for name in ("IdentityScaler", "SigmoidCalibrator", "ModelBundle"):
+        for name in ("IdentityScaler", "SigmoidCalibrator", "MockAttackClassifier", "ModelBundle"):
             if not hasattr(main_module, name):
                 setattr(main_module, name, getattr(module, name))
 
@@ -286,6 +388,44 @@ class Predictor:
             return float(-self.engine2_model.decision_function(scaled)[0])
         raise RuntimeError("engine2_model must support score_samples or decision_function")
 
+    def _sanitize_attack_type(self, attack_type: str) -> str:
+        if attack_type == BENIGN_ATTACK_TYPE or attack_type in self.allowed_attack_types:
+            return attack_type
+        LOGGER.error(
+            "attack_type %r is not in taxonomy allowlist; falling back to %s",
+            attack_type,
+            ATTACK_TYPE_UNCERTAIN,
+        )
+        return ATTACK_TYPE_UNCERTAIN
+
+    def _predict_attack_type(self, features: Dict[str, Any], active_vector: list[float]) -> str:
+        if self.attack_classifier_model is None:
+            return ATTACK_TYPE_UNCERTAIN
+        try:
+            classifier_keys = self.attack_classifier_feature_keys or self.active_feature_keys
+            if self.attack_classifier_feature_keys:
+                missing = [key for key in classifier_keys if key not in features]
+                if missing:
+                    raise RuntimeError(f"missing attack classifier features: {missing}")
+                vector = [features[key] for key in classifier_keys]
+            else:
+                vector = active_vector
+            if not hasattr(self.attack_classifier_model, "predict_proba"):
+                raise RuntimeError("attack_classifier_model must support predict_proba")
+            probabilities = self.attack_classifier_model.predict_proba([vector])
+            if not probabilities or not probabilities[0]:
+                raise RuntimeError("attack_classifier_model predict_proba returned empty result")
+            row = [float(value) for value in probabilities[0]]
+            label_index = max(range(len(row)), key=row.__getitem__)
+            confidence = row[label_index]
+            threshold = self.attack_classifier_thresholds["default"]
+            if confidence < threshold:
+                return ATTACK_TYPE_UNCERTAIN
+            return self.attack_classifier_label_mapping.get(str(label_index), ATTACK_TYPE_UNCERTAIN)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("attack classifier failed; falling back to %s: %s", ATTACK_TYPE_UNCERTAIN, exc)
+            return ATTACK_TYPE_UNCERTAIN
+
     def predict(self, record: Dict[str, Any]) -> InferResult:
         src_ip = record.get("src_ip")
         dst_ip = record.get("dst_ip")
@@ -339,13 +479,13 @@ class Predictor:
             action = "block"
             reason_code = "E1_HIGH_CONFIDENCE"
             engine1_label = attack_label
-            attack_type = attack_label
+            attack_type = self._predict_attack_type(features, vector)
         elif engine1_score >= low_threshold:
             final_decision = "suspect_attack"
             action = "alert"
             reason_code = "E1_LOW_CONFIDENCE_SUSPECT"
             engine1_label = attack_label
-            attack_type = attack_label
+            attack_type = ATTACK_TYPE_UNCERTAIN
         else:
             engine1_label = benign_label
             engine2_score = self._predict_engine2_score(vector)
@@ -353,15 +493,16 @@ class Predictor:
                 final_decision = "unknown_suspect"
                 action = "alert"
                 reason_code = "E2_ANOMALY_DETECTED"
-                attack_type = "Unknown"
+                attack_type = UNKNOWN_ANOMALY
             else:
                 final_decision = "benign"
                 action = "pass"
                 reason_code = (
                     "E2_BELOW_ANOMALY_THRESHOLD" if engine2_score is not None else "E1_BELOW_LOW_THRESHOLD"
                 )
-                attack_type = "normal"
+                attack_type = BENIGN_ATTACK_TYPE
 
+        attack_type = self._sanitize_attack_type(attack_type)
         is_attack = action == "block"
         score = engine2_score if engine2_score is not None else engine1_score
         return InferResult(

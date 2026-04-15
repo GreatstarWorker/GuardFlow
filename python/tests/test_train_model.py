@@ -14,7 +14,10 @@ import train_model as train_model_module
 
 from train_model import (  # noqa: E402
     FEATURE_KEYS,
+    ATTACK_CLASSIFIER_LABEL_MAPPING,
+    ATTACK_CLASSIFIER_THRESHOLDS,
     LABEL_MAPPING,
+    MockAttackClassifier,
     ModelBundle,
     _build_attack_sample_weight_multipliers,
     _build_feature_frame,
@@ -520,6 +523,12 @@ def test_train_exports_supervised_bundle(tmp_path: Path):
         bundle = pickle.load(handle)
     assert bundle.engine1_model is not None
     assert bundle.engine2_model is not None
+    assert isinstance(bundle.attack_classifier_model, MockAttackClassifier)
+    assert bundle.attack_classifier_feature_keys == []
+    assert bundle.attack_classifier_label_mapping == ATTACK_CLASSIFIER_LABEL_MAPPING
+    assert bundle.attack_classifier_thresholds == ATTACK_CLASSIFIER_THRESHOLDS
+    assert result["attack_classifier_enabled"] is True
+    assert result["attack_classifier_label_mapping"] == ATTACK_CLASSIFIER_LABEL_MAPPING
 
 
 def test_tree_training_requires_explicit_validation_data(tmp_path: Path):

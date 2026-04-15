@@ -8,6 +8,7 @@
 
 import { computed } from 'vue'
 import type { AttackTypeCardProps } from '@/types'
+import { getAttackTypeColorClass, getAttackTypeFamily, getAttackTypeLabel } from '@/utils/taxonomy'
 import RecentRecordList from './RecentRecordList.vue'
 
 const props = defineProps<AttackTypeCardProps>()
@@ -28,20 +29,18 @@ const severityClass = computed<string>(() => {
   return 'attack-type-card--severity-low'
 })
 
-const attackTypeLabelMap: Record<string, string> = {
-  known_attack: '已知攻击',
-  suspect_attack: '待复核流量',
-  unknown_suspect: '未知可疑流量',
-  benign: '正常流量'
-}
-
-const attackTypeLabel = computed<string>(() => attackTypeLabelMap[props.attackType] ?? props.attackType)
+const colorClass = computed<string>(() => props.colorClass ?? getAttackTypeColorClass(props.attackType))
+const attackTypeLabel = computed<string>(() => props.family ?? getAttackTypeLabel(props.attackType))
+const familyLabel = computed<string>(() => props.family ?? getAttackTypeFamily(props.attackType))
 </script>
 
 <template>
-  <div class="attack-type-card" :class="severityClass">
+  <div class="attack-type-card" :class="[severityClass, colorClass]">
     <div class="attack-type-card__header">
-      <h3 class="attack-type-card__name">{{ attackTypeLabel }}</h3>
+      <div class="attack-type-card__title">
+        <h3 class="attack-type-card__name">{{ attackTypeLabel }}</h3>
+        <span class="attack-type-card__family">{{ familyLabel }}</span>
+      </div>
       <span class="attack-type-card__count">{{ formatNumber(bucket.count) }}</span>
     </div>
     <div class="attack-type-card__body">
@@ -88,11 +87,25 @@ const attackTypeLabel = computed<string>(() => attackTypeLabelMap[props.attackTy
   padding: 16px 20px 12px;
 }
 
+.attack-type-card__title {
+  min-width: 0;
+}
+
 .attack-type-card__name {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
   color: #e0e0e0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attack-type-card__family {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #888;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -117,5 +130,29 @@ const attackTypeLabel = computed<string>(() => attackTypeLabelMap[props.attackTy
 
 .attack-type-card__body {
   padding: 0 4px 4px;
+}
+
+.attack-type-card.color-dos {
+  border-left-color: #f44336;
+}
+
+.attack-type-card.color-bot {
+  border-left-color: #8b5cf6;
+}
+
+.attack-type-card.color-infilteration {
+  border-left-color: #42a5f5;
+}
+
+.attack-type-card.color-brute {
+  border-left-color: #ec4899;
+}
+
+.attack-type-card.color-warning {
+  border-left-color: #ff9800;
+}
+
+.attack-type-card.color-unknown {
+  border-left-color: #64748b;
 }
 </style>

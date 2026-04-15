@@ -172,6 +172,25 @@ POSITIVE_LABELS = {
 
 LABEL_MAPPING = {"0": "Benign", "1": "Attack"}
 
+ATTACK_CLASSIFIER_LABEL_MAPPING = {"0": "dos_hulk"}
+ATTACK_CLASSIFIER_THRESHOLDS = {"default": 0.85}
+
+
+@dataclass(frozen=True)
+class MockAttackClassifier:
+    label_index: int = 0
+    confidence: float = 1.0
+
+    def predict_proba(self, vectors: Sequence[Sequence[float]]) -> List[List[float]]:
+        if vectors is None:
+            raise ValueError("vectors must not be empty")
+        if hasattr(vectors, "size") and vectors.size == 0:
+            raise ValueError("vectors must not be empty")
+        if len(vectors) == 0:
+            raise ValueError("vectors must not be empty")
+        confidence = min(max(float(self.confidence), 0.0), 1.0)
+        return [[confidence] for _ in vectors]
+
 
 @dataclass(frozen=True)
 class ModelBundle:
@@ -184,6 +203,14 @@ class ModelBundle:
     engine2_scaler: Any | None = None
     engine1_calibrator: Any | None = None
     active_feature_keys: list[str] = field(default_factory=list)
+    attack_classifier_model: Any | None = None
+    attack_classifier_feature_keys: list[str] = field(default_factory=list)
+    attack_classifier_label_mapping: dict[str, str] = field(
+        default_factory=lambda: dict(ATTACK_CLASSIFIER_LABEL_MAPPING)
+    )
+    attack_classifier_thresholds: dict[str, float] = field(
+        default_factory=lambda: dict(ATTACK_CLASSIFIER_THRESHOLDS)
+    )
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def predict_proba(self, vectors: Sequence[Sequence[float]]) -> List[List[float]]:
@@ -1689,11 +1716,19 @@ def train(args: argparse.Namespace) -> dict:
         engine2_scaler=engine2_scaler,
         engine1_calibrator=engine1_calibrator,
         active_feature_keys=list(FEATURE_KEYS),
+        attack_classifier_model=MockAttackClassifier(),
+        attack_classifier_feature_keys=[],
+        attack_classifier_label_mapping=dict(ATTACK_CLASSIFIER_LABEL_MAPPING),
+        attack_classifier_thresholds=dict(ATTACK_CLASSIFIER_THRESHOLDS),
         metadata={
             "algorithm": algorithm_name,
             "train_rows": int(class_counts.sum()),
             "train_class_distribution": {"0": int(class_counts[0]), "1": int(class_counts[1])},
             "train_attack_family_distribution": {family: int(count) for family, count in sorted(family_counts.items())},
+            "attack_classifier_enabled": True,
+            "attack_classifier_feature_keys": [],
+            "attack_classifier_label_mapping": dict(ATTACK_CLASSIFIER_LABEL_MAPPING),
+            "attack_classifier_thresholds": dict(ATTACK_CLASSIFIER_THRESHOLDS),
             "training_config": {
                 "target_fpr": float(args.target_fpr),
                 "target_known_alert_fnr": target_known_alert_fnr,
@@ -1717,9 +1752,11 @@ def train(args: argparse.Namespace) -> dict:
     setattr(module, "ModelBundle", ModelBundle)
     setattr(module, "IdentityScaler", IdentityScaler)
     setattr(module, "SigmoidCalibrator", SigmoidCalibrator)
+    setattr(module, "MockAttackClassifier", MockAttackClassifier)
     ModelBundle.__module__ = "train_model"
     IdentityScaler.__module__ = "train_model"
     SigmoidCalibrator.__module__ = "train_model"
+    MockAttackClassifier.__module__ = "train_model"
 
     output_path = Path(args.output)
     _save_bundle(bundle, output_path)

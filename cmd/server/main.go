@@ -71,6 +71,7 @@ func main() {
 		collector = capture.NewCollector(device, producer, control, nil)
 
 		consumer, err = kafka.NewResultConsumer([]string{kafkaAddr}, groupID, resultTopic, func(result model.InferResult) {
+			result = model.NormalizeInferResult(result)
 			if result.Action == "alert" {
 				if err := alertWriter.AppendJSONL(result, alertLogPath); err != nil {
 					log.Printf("write alert log: %v", err)
@@ -291,6 +292,7 @@ func loadSeedResults(
 		if err := json.Unmarshal(line, &result); err != nil {
 			return err
 		}
+		result = model.NormalizeInferResult(result)
 		if result.Action == "alert" {
 			if err := alertWriter.AppendJSONL(result, alertLogPath); err != nil {
 				return err

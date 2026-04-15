@@ -160,4 +160,6 @@ export interface RecentRecordListProps {
 export interface AttackTypeCardProps {
   attackType: string
   bucket: SummaryBucket
+  family?: string
+  colorClass?: string
 }
