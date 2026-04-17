@@ -18,3 +18,4 @@
 | 3 | 强特征自动化攻击检测架构重塑 | 2026-04-14 | feature/strong-feature-attacks | 已完成（人工联调验收通过） | [查看](./TASKS/开发任务-(UID: 3)/proposal.md) | [查看](./TASKS/开发任务-(UID: 3)/plan.md) |
 | 4 | Python 模块离线集成测试 | 2026-04-15 | feature/python-module-integration-test | 已完成（本地验证通过 / 已合并 main） | [查看](./TASKS/开发任务-(UID: 4)/proposal.md) | [查看](./TASKS/开发任务-(UID: 4)/plan.md) |
 | 5 | 细粒度攻击类型分类 | 2026-04-15 | feature/fine-grained-attack-classification | 已完成（本地验证通过 / 已合并 main） | [查看](./TASKS/开发任务-(UID: 5)/proposal.md) | [查看](./TASKS/开发任务-(UID: 5)/plan.md) |
+| 6 | 真实细粒度攻击分类器训练与接入 | 2026-04-16 | feature/real-attack-classifier-training | 已完成（本地验证通过 / 已合并 main） | [查看](./TASKS/开发任务-(UID: 6)/proposal.md) | [查看](./TASKS/开发任务-(UID: 6)/plan.md) |

@@ -1,7 +1,7 @@
 # 真实细粒度攻击分类器训练与接入执行计划
 
 > 最后更新日期: 2026-04-17
-> 当前状态: 已完成
+> 当前状态: 已完成（本地验证通过 / 已合并 main）
 
 ## 核心文件导航
 
@@ -204,3 +204,9 @@ GuardFlow/
 - [x] Phase 3 已完成
 - [x] Phase 4 已完成
 - [x] Phase 5 已完成
+
+## 结项说明
+
+- 当前任务对应提交已本地合并至 `main`
+- 默认运行时产物已切换到 `python/model/guardflow.pkl`
+- 相关人工验证记录已归档到 `docs/real_attack_classifier_manual_test_record_2026-04-17.md`

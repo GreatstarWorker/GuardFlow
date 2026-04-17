@@ -1,5 +1,23 @@
 # 真实细粒度攻击分类器训练与接入设计方案
 
+> 当前状态：已完成（本地验证通过 / 已合并 main）
+
+## 0. 最终落地结果
+
+本方案已按设计完成落地，最终结果如下：
+
+- 已完成 `Engine1 -> Engine2 -> attack_classifier_model` 三段产物的重新训练与组装
+- 默认运行时 bundle 已切换为 `python/model/guardflow.pkl`
+- 默认 `MODEL_SHA256` 已同步到 `config.json`
+- 第三模型已从占位 `MockAttackClassifier` 替换为真实 `XGBClassifier`
+- 首版支持集固定为 `ddos_hoic`、`ddos_loic_http`、`dos_hulk`、`ftp_bruteforce`、`ssh_bruteforce`
+- 自动化校验与人工验证均已完成，相关记录已归档
+
+补充说明：
+
+- 在 Phase 5.2 中额外发现并修复了运行时对 numpy `predict_proba` 返回值的真值判断问题
+- 修复后已通过定向回归测试与人工验证
+
 ## 1. 架构目标与指标
 
 **核心目标**：
