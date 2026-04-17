@@ -1,5 +1,19 @@
 [
   {
+    "key": "ftp_bruteforce",
+    "label": "FTP BruteForce",
+    "family": "Brute Force",
+    "color": "color-brute",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "ssh_bruteforce",
+    "label": "SSH Bruteforce",
+    "family": "Brute Force",
+    "color": "color-brute",
+    "fallback": "attack_uncertain"
+  },
+  {
     "key": "dos_hulk",
     "label": "DoS Hulk",
     "family": "DoS",
@@ -10,6 +24,20 @@
     "key": "dos_slowhttptest",
     "label": "DoS SlowHTTPTest",
     "family": "DoS",
+    "color": "color-dos",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "ddos_hoic",
+    "label": "DDoS HOIC",
+    "family": "DDoS",
+    "color": "color-dos",
+    "fallback": "attack_uncertain"
+  },
+  {
+    "key": "ddos_loic_http",
+    "label": "DDoS LOIC HTTP",
+    "family": "DDoS",
     "color": "color-dos",
     "fallback": "attack_uncertain"
   },

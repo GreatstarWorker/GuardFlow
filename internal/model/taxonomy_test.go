@@ -3,7 +3,16 @@ package model
 import "testing"
 
 func TestNormalizeAttackTypeKeepsCanonicalKeys(t *testing.T) {
-	for _, key := range []string{"dos_hulk", "bot", "attack_uncertain", "unknown_anomaly"} {
+	for _, key := range []string{
+		"ftp_bruteforce",
+		"ssh_bruteforce",
+		"dos_hulk",
+		"ddos_hoic",
+		"ddos_loic_http",
+		"bot",
+		"attack_uncertain",
+		"unknown_anomaly",
+	} {
 		if got := NormalizeAttackType(key); got != key {
 			t.Fatalf("expected %q to remain canonical, got %q", key, got)
 		}

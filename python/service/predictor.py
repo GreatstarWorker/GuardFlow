@@ -11,6 +11,8 @@ import threading
 from typing import Any, Dict, Optional
 import sys
 
+import numpy as np
+
 try:
     from kafka import KafkaConsumer, KafkaProducer, TopicPartition
     from kafka.errors import KafkaTimeoutError
@@ -412,10 +414,10 @@ class Predictor:
                 vector = active_vector
             if not hasattr(self.attack_classifier_model, "predict_proba"):
                 raise RuntimeError("attack_classifier_model must support predict_proba")
-            probabilities = self.attack_classifier_model.predict_proba([vector])
-            if not probabilities or not probabilities[0]:
+            probabilities = np.asarray(self.attack_classifier_model.predict_proba([vector]), dtype=np.float64)
+            if probabilities.ndim != 2 or probabilities.shape[0] == 0 or probabilities.shape[1] == 0:
                 raise RuntimeError("attack_classifier_model predict_proba returned empty result")
-            row = [float(value) for value in probabilities[0]]
+            row = probabilities[0].astype(float).tolist()
             label_index = max(range(len(row)), key=row.__getitem__)
             confidence = row[label_index]
             threshold = self.attack_classifier_thresholds["default"]

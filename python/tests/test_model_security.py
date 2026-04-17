@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 import sys
 
+import numpy as np
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PYTHON_ROOT = REPO_ROOT / "python"
@@ -188,6 +190,37 @@ def test_predictor_uses_attack_classifier_for_known_attack():
     predictor.attack_classifier_model = _AttackClassifier()
     predictor.attack_classifier_label_mapping = {"0": "bot", "1": "dos_hulk"}
     predictor.attack_classifier_thresholds = {"default": 0.85}
+    predictor.thresholds = {
+        "engine1_high_threshold": 0.8,
+        "engine1_low_threshold": 0.6,
+        "engine2_anomaly_threshold": 0.0,
+    }
+    predictor.label_mapping = {"0": "Benign", "1": "Attack"}
+
+    result = predictor.predict(_flow_record())
+
+    assert result.final_decision == "known_attack"
+    assert result.action == "block"
+    assert result.attack_type == "dos_hulk"
+
+
+def test_predictor_uses_attack_classifier_with_numpy_probabilities():
+    env = _base_env()
+    module = _reload_predictor(env)
+    predictor = module.Predictor(env["MODEL_PATH"], env["MODEL_DIR"], "")
+
+    class _Model:
+        def predict_proba(self, vectors):
+            return np.array([[0.1, 0.9] for _ in vectors], dtype=float)
+
+    class _AttackClassifier:
+        def predict_proba(self, vectors):
+            return np.array([[0.01, 0.99] for _ in vectors], dtype=float)
+
+    predictor.model = _Model()
+    predictor.attack_classifier_model = _AttackClassifier()
+    predictor.attack_classifier_label_mapping = {"0": "ddos_hoic", "1": "dos_hulk"}
+    predictor.attack_classifier_thresholds = {"default": 0.95}
     predictor.thresholds = {
         "engine1_high_threshold": 0.8,
         "engine1_low_threshold": 0.6,

@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import pickle
 import sys
 from typing import Any, Iterable, Iterator, List, Sequence
 
@@ -174,6 +175,15 @@ LABEL_MAPPING = {"0": "Benign", "1": "Attack"}
 
 ATTACK_CLASSIFIER_LABEL_MAPPING = {"0": "dos_hulk"}
 ATTACK_CLASSIFIER_THRESHOLDS = {"default": 0.85}
+ATTACK_CLASSIFIER_METADATA_KEYS = (
+    "attack_classifier_supported_types",
+    "attack_classifier_validation_metrics",
+    "attack_classifier_ood_metrics",
+    "attack_classifier_test_metrics",
+    "attack_classifier_ood_test_metrics",
+    "threshold_selection",
+    "attack_classifier_training_config",
+)
 
 
 @dataclass(frozen=True)
@@ -292,6 +302,85 @@ def compute_sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def load_attack_classifier_artifacts(
+    model_path: Path | None,
+    metadata_path: Path | None,
+    active_feature_keys: Sequence[str],
+) -> dict[str, Any]:
+    if model_path is None:
+        if metadata_path is not None:
+            raise ValueError("attack classifier metadata requires attack classifier model")
+        feature_keys: list[str] = []
+        label_mapping = dict(ATTACK_CLASSIFIER_LABEL_MAPPING)
+        thresholds = dict(ATTACK_CLASSIFIER_THRESHOLDS)
+        return {
+            "model": MockAttackClassifier(),
+            "feature_keys": feature_keys,
+            "label_mapping": label_mapping,
+            "thresholds": thresholds,
+            "metadata": {
+                "attack_classifier_enabled": True,
+                "attack_classifier_feature_keys": feature_keys,
+                "attack_classifier_label_mapping": label_mapping,
+                "attack_classifier_thresholds": thresholds,
+            },
+        }
+
+    resolved_metadata_path = metadata_path or model_path.with_name(f"{model_path.stem}_metadata.json")
+    if not resolved_metadata_path.exists():
+        raise FileNotFoundError(f"attack classifier metadata not found: {resolved_metadata_path}")
+
+    with resolved_metadata_path.open("r", encoding="utf-8") as handle:
+        metadata = json.load(handle)
+    if not isinstance(metadata, dict):
+        raise ValueError("attack classifier metadata must contain a JSON object")
+
+    with model_path.open("rb") as handle:
+        classifier_model = pickle.load(handle)
+    if not hasattr(classifier_model, "predict_proba"):
+        raise RuntimeError("attack classifier model must support predict_proba")
+
+    raw_feature_keys = metadata.get("attack_classifier_feature_keys", [])
+    if not isinstance(raw_feature_keys, list):
+        raise ValueError("attack_classifier_feature_keys must be a list")
+    feature_keys = [str(key) for key in raw_feature_keys]
+    unknown_keys = [key for key in feature_keys if key not in active_feature_keys]
+    if unknown_keys:
+        raise ValueError("attack classifier feature keys must be a subset of active feature keys")
+
+    raw_label_mapping = metadata.get("attack_classifier_label_mapping", {})
+    if not isinstance(raw_label_mapping, dict):
+        raise ValueError("attack_classifier_label_mapping must be a dict")
+    label_mapping = {str(key): str(value) for key, value in raw_label_mapping.items()}
+
+    raw_thresholds = metadata.get("attack_classifier_thresholds", {})
+    if not isinstance(raw_thresholds, dict):
+        raise ValueError("attack_classifier_thresholds must be a dict")
+    thresholds = {str(key): float(value) for key, value in raw_thresholds.items()}
+    if "default" not in thresholds:
+        raise ValueError("attack_classifier_thresholds.default is required")
+
+    attack_metadata = {
+        "attack_classifier_enabled": True,
+        "attack_classifier_feature_keys": feature_keys,
+        "attack_classifier_label_mapping": label_mapping,
+        "attack_classifier_thresholds": thresholds,
+    }
+    for key in ATTACK_CLASSIFIER_METADATA_KEYS:
+        if key in metadata:
+            attack_metadata[key] = metadata[key]
+    if "training_config" in metadata and "attack_classifier_training_config" not in attack_metadata:
+        attack_metadata["attack_classifier_training_config"] = metadata["training_config"]
+
+    return {
+        "model": classifier_model,
+        "feature_keys": feature_keys,
+        "label_mapping": label_mapping,
+        "thresholds": thresholds,
+        "metadata": attack_metadata,
+    }
 
 
 def update_config(config_path: Path, updates: dict) -> dict:
@@ -1353,8 +1442,6 @@ def _evaluate_family_split(
 
 
 def _save_bundle(bundle: ModelBundle, output_path: Path) -> None:
-    import pickle
-
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("wb") as handle:
         pickle.dump(bundle, handle)
@@ -1422,6 +1509,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Weight multiplier used by target_family_boost weighting strategy",
     )
     parser.add_argument("--max-baseline-rows", type=int, default=250_000)
+    parser.add_argument("--attack-classifier-model", help="Optional pickle artifact for the real attack classifier")
+    parser.add_argument(
+        "--attack-classifier-metadata",
+        help="Optional metadata JSON for the real attack classifier; defaults to <model>_metadata.json",
+    )
     return parser
 
 
@@ -1705,6 +1797,11 @@ def train(args: argparse.Namespace) -> dict:
         engine2_scores,
         thresholds.get("engine2_anomaly_threshold") if engine2_model is not None else None,
     )
+    attack_classifier = load_attack_classifier_artifacts(
+        Path(args.attack_classifier_model) if getattr(args, "attack_classifier_model", None) else None,
+        Path(args.attack_classifier_metadata) if getattr(args, "attack_classifier_metadata", None) else None,
+        FEATURE_KEYS,
+    )
 
     bundle = ModelBundle(
         engine1_model=model,
@@ -1716,19 +1813,16 @@ def train(args: argparse.Namespace) -> dict:
         engine2_scaler=engine2_scaler,
         engine1_calibrator=engine1_calibrator,
         active_feature_keys=list(FEATURE_KEYS),
-        attack_classifier_model=MockAttackClassifier(),
-        attack_classifier_feature_keys=[],
-        attack_classifier_label_mapping=dict(ATTACK_CLASSIFIER_LABEL_MAPPING),
-        attack_classifier_thresholds=dict(ATTACK_CLASSIFIER_THRESHOLDS),
+        attack_classifier_model=attack_classifier["model"],
+        attack_classifier_feature_keys=attack_classifier["feature_keys"],
+        attack_classifier_label_mapping=attack_classifier["label_mapping"],
+        attack_classifier_thresholds=attack_classifier["thresholds"],
         metadata={
             "algorithm": algorithm_name,
             "train_rows": int(class_counts.sum()),
             "train_class_distribution": {"0": int(class_counts[0]), "1": int(class_counts[1])},
             "train_attack_family_distribution": {family: int(count) for family, count in sorted(family_counts.items())},
-            "attack_classifier_enabled": True,
-            "attack_classifier_feature_keys": [],
-            "attack_classifier_label_mapping": dict(ATTACK_CLASSIFIER_LABEL_MAPPING),
-            "attack_classifier_thresholds": dict(ATTACK_CLASSIFIER_THRESHOLDS),
+            **attack_classifier["metadata"],
             "training_config": {
                 "target_fpr": float(args.target_fpr),
                 "target_known_alert_fnr": target_known_alert_fnr,
