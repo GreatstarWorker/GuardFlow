@@ -269,7 +269,7 @@ PY
 
 ### 6.1 启动前说明
 
-`start.sh` 当前默认仍指向旧模型路径，因此执行时必须显式覆盖 `MODEL_PATH` / `MODEL_SHA256`：
+`start.sh` 当前默认已指向 `python/model/guardflow.pkl`。如需手工覆盖路径或哈希，可使用以下方式：
 
 ```bash
 MODEL_PATH=$PWD/python/model/guardflow.pkl \

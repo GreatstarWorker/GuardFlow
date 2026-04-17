@@ -33,7 +33,7 @@
 | `RESULT_LOG_PATH` | 结果日志路径 | `result/result.log` | env > config.json > 默认 |
 | `ALERT_LOG_PATH` | 告警结果日志路径 | `result/alerts.jsonl` | env > config.json > 默认 |
 | `CONFIG_PATH` | Go 配置文件路径（用于 kafka/心跳/日志默认值） | `config.json` | env > 默认 |
-| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow_xgboost_phase3_a6.pkl`（`start.sh` 默认） | env > 默认 |
+| `MODEL_PATH` | Python 模型文件路径 | `./python/model/guardflow.pkl`（`start.sh` 默认） | env > 默认 |
 | `MODEL_SHA256` | Python 模型 SHA256 | 空（MOCK=1 时可空） | env > 默认 |
 | `MODEL_ALLOWLIST_DIRS` | Python 模型允许目录（绝对路径逗号分隔） | 空 | env > 默认 |
 | `MODEL_ALLOWLIST_FILES` | Python 模型允许文件（绝对路径逗号分隔） | 空 | env > 默认 |
@@ -51,10 +51,10 @@ export SSE_HEARTBEAT_INTERVAL=10s
 export RESULT_LOG_PATH=/absolute/path/to/result/result.log
 export CONFIG_PATH=/absolute/path/to/config.json
 export MODEL_ALLOWLIST_DIRS=/absolute/path/to/python/model
-export MODEL_ALLOWLIST_FILES=/absolute/path/to/python/model/guardflow_xgboost_phase3_a6.pkl
+export MODEL_ALLOWLIST_FILES=/absolute/path/to/python/model/guardflow.pkl
 export MODEL_OWNER_UID=$(id -u)
 export MODEL_OWNER_GID=$(id -g)
-export MODEL_PATH=/absolute/path/to/python/model/guardflow_xgboost_phase3_a6.pkl
+export MODEL_PATH=/absolute/path/to/python/model/guardflow.pkl
 export MODEL_SHA256=<sha256>
 export FEATURE_KEYS=flow_duration,fwd_pkts,bwd_pkts,flow_pkts,...,protocol,dst_port,init_fwd_win_bytes,init_bwd_win_bytes
 ```

@@ -84,7 +84,7 @@ export CAPTURE_DEVICE="${CAPTURE_DEVICE:-en0}"
 export RESULT_LOG_PATH="${RESULT_LOG_PATH:-${ROOT_DIR}/result/result-${LOG_TIMESTAMP}.log}"
 export SSE_HEARTBEAT_INTERVAL="${SSE_HEARTBEAT_INTERVAL:-10s}"
 
-export MODEL_PATH="${MODEL_PATH:-${ROOT_DIR}/python/model/guardflow_xgboost_phase3_a6.pkl}"
+export MODEL_PATH="${MODEL_PATH:-${ROOT_DIR}/python/model/guardflow.pkl}"
 export MODEL_DIR="${MODEL_DIR:-${ROOT_DIR}/python/model}"
 export MODEL_SHA256="${MODEL_SHA256:-$("${PYTHON_RUNTIME}" -c 'import json, os; from pathlib import Path; config_path = Path(os.environ.get("CONFIG_PATH", "")).expanduser(); config_path = (Path(os.environ.get("ROOT_DIR", "")).resolve() / config_path).resolve() if str(config_path) and not config_path.is_absolute() else config_path; print(json.loads(config_path.read_text()).get("model_sha256", "") if config_path.exists() else "")')}"
 export MODEL_ALLOWLIST_FILES="${MODEL_ALLOWLIST_FILES:-${MODEL_PATH}}"

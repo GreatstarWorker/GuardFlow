@@ -5,13 +5,13 @@
 - 代码注释、变量命名可以使用英文，但对话交流必须使用中文
 
 ## 2. 文档保存规范
-- 所有生成的**文档**（如设计方案、技术方案、需求文档等）必须保存到项目目录下的 `docs/` 文件夹内
-- 所有生成的**计划**（如实施计划、任务分解、时间规划等）也必须保存到 `docs/` 文件夹内
+- 所有生成的**通用文档**（如架构设计、技术方案、需求文档等）必须保存到项目目录下的 `docs/` 文件夹内
+- 针对具体缺陷或功能开发的**提案与计划**（如 `proposal.md`、`plan.md`）必须保存到 `TASKS/` 目录下对应的任务文件夹中，并在根目录的 `TASKS.md` 中进行登记追踪
 - 文件命名建议使用英文小写字母加下划线或连字符，例如：
     - `api_design.md`
     - `implementation_plan.md`
     - `weekly_report_2026-04-08.md`
-- 如果 `docs/` 文件夹不存在，应主动创建
+- 如果 `docs/` 或 `TASKS/` 文件夹不存在，应主动创建
 
 # GuardFlow Project
 
@@ -83,8 +83,11 @@ Configuration is managed via environment variables and a `config.json` file. Env
 * `CAPTURE_DEVICE`: Network interface for packet capture (default: `en0`).
 * `MODEL_PATH`: Path to the Python model file.
 * `MODEL_SHA256`: Expected SHA256 hash of the model for validation.
+* `FEATURE_KEYS`: Comma-separated list of flow features required for model inference.
+* `MOCK`: Set to `1` to run the Python service in mock mode.
 
 ## Development Conventions
 * **Environment Variables First**: Configuration strongly prefers environment variables for overriding defaults and file configurations.
 * **Security Checks**: The Python inference service performs strict model validation, including path whitelisting (`MODEL_ALLOWLIST_DIRS`, `MODEL_ALLOWLIST_FILES`), owner/group ID checks (`MODEL_OWNER_UID`), and SHA256 hash verification to prevent loading malicious models.
 * **Frontend Typing**: Strict TypeScript usage is enforced in the Vue frontend (`npm run type-check`).
+* **Taxonomy Synchronization**: The single source of truth for attack types, labels, and fallback mapping is `taxonomy.json` at the project root. Any changes to attack types must be made there and synchronized to Go and TypeScript by running `./scripts/sync_taxonomy.sh`.
