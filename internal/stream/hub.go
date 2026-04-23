@@ -40,7 +40,20 @@ func (h *Hub) Status() model.DetectStatus {
 func (h *Hub) UpdateStatus(status model.DetectStatus) {
 	h.mu.Lock()
 	h.status = status
+	summary := cloneSummary(h.summary)
+	clients := make([]chan model.Summary, 0, len(h.clients))
+	for ch := range h.clients {
+		clients = append(clients, ch)
+	}
 	h.mu.Unlock()
+
+	for _, ch := range clients {
+		statusSummary := cloneSummary(summary)
+		select {
+		case ch <- statusSummary:
+		default:
+		}
+	}
 }
 
 func (h *Hub) Summary() model.Summary {
@@ -84,6 +97,11 @@ func cloneSummary(summary model.Summary) model.Summary {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		w.WriteHeader(http.StatusInternalServerError)

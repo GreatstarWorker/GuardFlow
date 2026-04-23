@@ -222,6 +222,21 @@ func TestHubServeHTTPRequiresFlusher(t *testing.T) {
 	}
 }
 
+func TestHubServeHTTPMethodNotAllowed(t *testing.T) {
+	hub := NewHub(time.Second)
+	request := httptest.NewRequest(http.MethodPost, "/stream", nil)
+	response := httptest.NewRecorder()
+
+	hub.ServeHTTP(response, request)
+
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected status 405, got %d", response.Code)
+	}
+	if body := response.Body.String(); body != "" {
+		t.Fatalf("expected empty body, got %q", body)
+	}
+}
+
 func TestHubServeHTTPInitialEvent(t *testing.T) {
 	hub := NewHub(50 * time.Millisecond)
 	hub.Broadcast(model.Summary{
@@ -324,6 +339,55 @@ func TestHubServeHTTPBroadcastEvent(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected handler to exit")
 	}
+}
+
+func TestHubServeHTTPStatusUpdateEvent(t *testing.T) {
+	hub := NewHub(50 * time.Millisecond)
+	hub.Broadcast(model.Summary{
+		Total:   2,
+		Anomaly: 1,
+		ByType: map[string]model.SummaryBucket{
+			"unknown_anomaly": {Count: 1, Recent: []model.InferResult{{ID: "seed-1"}}},
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	request := httptest.NewRequest(http.MethodGet, "/stream", nil).WithContext(ctx)
+	recorder := newFlushRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		hub.ServeHTTP(recorder, request)
+		close(done)
+	}()
+
+	waitForPrefix(t, recorder, "data: ")
+
+	initialData := recorder.String()
+	hub.UpdateStatus(model.StatusRunning)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		data := recorder.String()
+		if strings.Count(data, "data: ") >= 2 && strings.Contains(data, "\"status\":\"running\"") {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("expected handler to exit")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("expected handler to exit")
+	}
+	t.Fatalf("expected status update event after initial %q, got %q", initialData, recorder.String())
 }
 
 func waitForPrefix(t *testing.T, recorder *flushRecorder, prefix string) {
