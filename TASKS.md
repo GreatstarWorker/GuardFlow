@@ -8,6 +8,7 @@
 | 4 | Shell 脚本双重触发退出逻辑导致重复关闭 | 2026-04-10 | fix/bug-4-shell-double-shutdown | 已修复 | [查看](./TASKS/缺陷修复-(UID: 4)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 4)/plan.md) |
 | 5 | Shell 脚本退出时未等待后台服务结束导致终端日志串行 | 2026-04-10 | fix/bug-5-shell-shutdown-wait | 已修复 | [查看](./TASKS/缺陷修复-(UID: 5)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 5)/plan.md) |
 | 6 | Go后端非IP数据包解析引发空指针解引用导致服务崩溃 | 2026-04-10 | fix/bug-6-collector-nil-pointer | 已修复 | [查看](./TASKS/缺陷修复-(UID: 6)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 6)/plan.md) |
+| 7 | 第二次启动后前端流量不更新（Context 复用导致采集/消费协程立即退出） | 2026-04-27 | fix/bug-7-context-reuse-blocks-second-start | 已修复 | [查看](./TASKS/缺陷修复-(UID: 7)/proposal.md) | [查看](./TASKS/缺陷修复-(UID: 7)/plan.md) |
 
 # 开发任务记录
 

@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,7 +60,11 @@ func main() {
 	hub := stream.NewHub(heartbeatInterval)
 
 	control := capture.NewController()
-	ctx, cancel := context.WithCancel(context.Background())
+	control.Pause()
+
+	var runCancel context.CancelFunc
+	var runWg sync.WaitGroup
+
 	var collector *capture.Collector
 	var consumer *kafka.ResultConsumer
 	if !disableRuntimeServices {
@@ -84,12 +90,6 @@ func main() {
 			log.Fatalf("create kafka consumer: %v", err)
 		}
 		defer consumer.Close()
-
-		go func() {
-			if err := consumer.Start(ctx); err != nil {
-				log.Println("consumer stopped:", err)
-			}
-		}()
 	} else {
 		log.Println("runtime services disabled; skipping kafka producer, consumer, and collector")
 	}
@@ -102,14 +102,30 @@ func main() {
 
 	server := api.NewServer(stateMgr, summaryTracker, hub)
 	server.RegisterStart(func() error {
+		if runCancel != nil {
+			return errors.New("already running")
+		}
+		runCtx, rc := context.WithCancel(context.Background())
 		control.Resume()
 		if collector != nil {
+			runWg.Add(1)
 			go func() {
-				if err := collector.Run(ctx); err != nil {
+				defer runWg.Done()
+				if err := collector.Run(runCtx); err != nil {
 					log.Println("collector stopped:", err)
 				}
 			}()
 		}
+		if consumer != nil {
+			runWg.Add(1)
+			go func() {
+				defer runWg.Done()
+				if err := consumer.Start(runCtx); err != nil {
+					log.Println("consumer stopped:", err)
+				}
+			}()
+		}
+		runCancel = rc
 		return nil
 	})
 	server.RegisterPause(func() error {
@@ -118,10 +134,15 @@ func main() {
 	})
 	server.RegisterStop(func() error {
 		control.Pause()
+		if runCancel == nil {
+			return errors.New("not running")
+		}
+		runCancel()
+		runWg.Wait()
+		runCancel = nil
 		if err := resultWriter.WriteJSONL(summaryTracker.Results(), resultLogPath); err != nil {
 			return err
 		}
-		cancel()
 		return nil
 	})
 
@@ -139,7 +160,10 @@ func main() {
 	signalCh := make(chan os.Signal, 1)
 	signal.Notify(signalCh, syscall.SIGINT, syscall.SIGTERM)
 	<-signalCh
-	cancel()
+	if runCancel != nil {
+		runCancel()
+		runWg.Wait()
+	}
 	_ = httpServer.Shutdown(context.Background())
 }
 
