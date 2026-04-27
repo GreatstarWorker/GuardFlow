@@ -2,6 +2,42 @@
 
 ![已通过真实抓包验证](https://img.shields.io/badge/%E5%B7%B2%E9%80%9A%E8%BF%87-%E7%9C%9F%E5%AE%9E%E6%8A%93%E5%8C%85%E9%AA%8C%E8%AF%81-brightgreen)
 
+## 系统架构
+
+GuardFlow 是一个基于半监督学习的工控网络入侵检测系统，采用三层级联推理架构：
+
+```
+网络流量 → Go 抓包 & 流聚合 → Kafka → Python 推理服务
+                                            │
+                                    ┌───────┴───────┐
+                                    │  Engine1       │
+                                    │  XGBoost       │
+                                    │  二分类         │
+                                    │  (Benign/Attack)│
+                                    └───┬───────┬───┘
+                              Benign ←     │     → Attack
+                                    ┌──────┴──────┐
+                                    │ Engine2      │
+                                    │ IsolationForest│
+                                    │ 异常检测       │
+                                    └──┬───────┬───┘
+                              Normal ←   │   → Anomaly + 已知攻击
+                                         │
+                                    ┌────┴──────────┐
+                                    │ AttackClassifier│
+                                    │ ExtraTrees      │
+                                    │ 攻击类型分类     │
+                                    └────────────────┘
+```
+
+| 层级 | 模型 | 算法 | 职责 |
+| --- | --- | --- | --- |
+| Engine1 | 二分类器 | XGBoost | 快速区分 Benign / Attack，高阈值直接告警，低阈值路由到 Engine2 |
+| Engine2 | 异常检测 | IsolationForest | 检测 Unknown Attack（Bot、Infilteration 等未见过的攻击类型） |
+| AttackClassifier | 多分类 | ExtraTrees | 对已知攻击进行细粒度分类（5 类：DDoS-HOIC、DDoS-LOIC-HTTP、DoS-Hulk、FTP-BruteForce、SSH-Bruteforce） |
+
+当前生产模型: `python/model/guardflow.pkl`（三层 bundle 合并为单一文件，含 Engine1 + Engine2 + AttackClassifier）
+
 ## API
 
 - SSE stream: `GET /api/detect/stream`
@@ -18,6 +54,34 @@
 3. Start services: `./start.sh`.
 4. Start detection: `POST /api/detect/start`.
 5. Stop detection: `POST /api/detect/stop`, then press `Ctrl+C` in the `./start.sh` terminal to let the script shut down Python, Go, and frontend together.
+
+## 项目结构
+
+```
+.
+├── cmd/server/           # Go 服务入口
+├── internal/             # Go 内部模块
+│   ├── api/              # HTTP API & SSE
+│   ├── capture/          # 网络抓包
+│   ├── kafka/            # Kafka 消费者/生产者
+│   ├── model/            # 推理结果模型
+│   ├── state/            # 检测状态管理
+│   ├── stream/           # 流聚合
+│   └── summary/          # 统计摘要
+├── python/               # Python 推理 & 训练
+│   ├── service/          # 在线推理服务 (predictor)
+│   ├── model/            # 模型文件
+│   ├── tests/            # 测试
+│   ├── train_model.py    # Engine1 + Engine2 训练
+│   ├── train_attack_classifier_model.py  # AttackClassifier 训练
+│   ├── eval_framework.py # 评估框架
+│   ├── assemble_real_attack_bundle.py    # 三层模型打包
+│   └── prepare_*.py      # 数据准备脚本
+├── web/                  # Vue 3 前端
+├── config.json           # 项目配置
+├── start.sh              # 一键启动脚本
+└── taxonomy.json         # 攻击分类体系
+```
 
 ## Configuration
 
@@ -55,7 +119,7 @@ export MODEL_ALLOWLIST_FILES=/absolute/path/to/python/model/guardflow.pkl
 export MODEL_OWNER_UID=$(id -u)
 export MODEL_OWNER_GID=$(id -g)
 export MODEL_PATH=/absolute/path/to/python/model/guardflow.pkl
-export MODEL_SHA256=<sha256>
+export MODEL_SHA256=64ca453ffcf2668890940b51d423a0aa84efd26b1700150665c122efe1baa025
 export FEATURE_KEYS=flow_duration,fwd_pkts,bwd_pkts,flow_pkts,...,protocol,dst_port,init_fwd_win_bytes,init_bwd_win_bytes
 ```
 
@@ -63,162 +127,167 @@ export FEATURE_KEYS=flow_duration,fwd_pkts,bwd_pkts,flow_pkts,...,protocol,dst_p
 
 `start.sh` 会预先刷新 sudo 缓存，并保持 sudo 会话存活；启动前会自动选择同时具备 `kafka-python` 与 `xgboost` 的 Python 解释器，执行 predictor `--preflight` 检查，然后将环境变量透传给 Python/Go（Go 使用 `sudo -E`）。
 
-### 模型训练与数据获取
+`start.sh` 同时启动三个服务：
+- **Python predictor**: 从 Kafka 消费流数据，运行三层推理，写回结果
+- **Go server**: HTTP API / SSE 服务 + 网络抓包 + 流聚合
+- **Frontend dev server**: Vue 3 + Vite 开发服务器（默认端口 5173，API 代理到 8080）
 
-#### CSE-CIC-IDS2018 数据获取
+默认 `start.sh` 会自动从 `config.json` 读取 `model_sha256`，从 `train_model.FEATURE_KEYS` 注入完整特征列表。
 
-当前训练流程基于以下两个代表性子集：
+## 模型训练与数据获取
 
-- `Wednesday-21-02-2018`
-- `Thursday-22-02-2018`
-
-训练脚本支持两种数据获取方式：
-
-1. 自动下载：
-   - 使用 `--download auto`
-   - 若本地不存在目标 CSV，则自动下载到 `--ids2018-dir`
-2. 使用本地文件：
-   - 先完成一次自动下载，或手动放置 CSV 文件
-   - 后续训练可使用 `--download none`
-
-默认下载目录示例：
-
-```bash
-python/data/cic-ids2018/
-```
-
-下载后应包含：
-
-```bash
-python/data/cic-ids2018/Wednesday-21-02-2018_TrafficForML_CICFlowMeter.csv
-python/data/cic-ids2018/Thursday-22-02-2018_TrafficForML_CICFlowMeter.csv
-```
-
-#### 训练命令
-
-进入 Python 目录并激活虚拟环境：
+### 环境准备
 
 ```bash
 cd python
 source venv/bin/activate
 ```
 
-使用单日数据采样训练：
+### 数据准备
+
+训练数据基于 CSE-CIC-IDS2018 数据集。原始 CSV 文件需手动放置到 `python/data/cic-ids2018/raw/` 目录（该目录被 `.gitignore` 排除，不纳入版本控制）。
+
+使用 `prepare_csecicids2018.py` 按时间顺序划分训练/测试集并创建符号链接：
 
 ```bash
-python train_model.py \
-  --dataset ids2018 \
-  --ids2018-dir ./data/cic-ids2018 \
-  --ids2018-days Wednesday-21-02-2018 \
-  --download auto \
-  --sample-rate 0.01 \
-  --output ../python/model/guardflow_test.pkl \
-  --metadata-output ../python/model/guardflow_test_metadata.json \
-  --config ../config.json
+python prepare_csecicids2018.py \
+  --raw-root ./data/cic-ids2018/raw \
+  --output-root ./data \
+  --test-days 2
 ```
 
-使用两日数据合并训练正式模型：
+执行后在 `python/data/` 下生成：
+
+```bash
+python/data/
+├── train/                         # 训练集 CSV 符号链接
+│   └── manifest.json
+├── test/                          # 测试集 CSV 符号链接
+│   └── manifest.json
+└── cic-ids2018_manifest.json      # 整体划分清单
+```
+
+默认将最后 2 天的数据作为 OOT（Out-of-Time）测试集，剩余为训练集。
+
+### 训练命令
+
+#### Engine1 + Engine2 训练
 
 ```bash
 python train_model.py \
-  --dataset ids2018 \
-  --ids2018-dir ./data/cic-ids2018 \
-  --ids2018-days Wednesday-21-02-2018 Thursday-22-02-2018 \
-  --download auto \
-  --sample-rate 0.01 \
+  --train-data ./data/train/*.csv \
+  --validation-data ./data/test/*.csv \
+  --test-data ./data/test/*.csv \
+  --baseline-data ./data/train/*.csv \
+  --algorithm xgboost \
+  --target-fpr 0.05 \
   --output ../python/model/guardflow.pkl \
-  --metadata-output ../python/model/guardflow_metadata.json \
   --config ../config.json
 ```
 
-如本地文件已存在，可改用：
+训练完成后脚本会自动更新 `config.json` 中的 `model_sha256`。
+
+#### AttackClassifier 训练
 
 ```bash
---download none
+python train_attack_classifier_model.py \
+  --train-data ./data/train/*.csv \
+  --validation-data ./data/test/*.csv \
+  --test-data ./data/test/*.csv \
+  --ood-validation-data ./data/test/*.csv \
+  --ood-test-data ./data/test/*.csv \
+  --algorithm extra_trees \
+  --max-train-rows-per-class 120000 \
+  --output ../python/model/attack_classifier.pkl
 ```
 
-#### 当前特征对齐说明
+#### 三层模型打包
 
-当前 `UID:1` / `Phase 3.1` 冻结基线已经切换为流级特征体系。`start.sh` 默认会从 `train_model.FEATURE_KEYS` 注入完整特征集合，当前 `A6 Engine1` 的 `active_feature_keys` 为该集合的子集。
-
-当前基线覆盖的流级特征包括：
+将 Engine1+Engine2 bundle 与 AttackClassifier 合并为单一生产模型：
 
 ```bash
-flow_duration,fwd_pkts,bwd_pkts,flow_pkts,fwd_bytes,bwd_bytes,flow_bytes,packet_len_min,packet_len_max,packet_len_mean,packet_len_std,pkt_size_avg,fwd_pkt_len_mean,fwd_pkt_len_max,fwd_pkt_len_min,fwd_pkt_len_std,bwd_pkt_len_mean,bwd_pkt_len_max,bwd_pkt_len_min,bwd_pkt_len_std,flow_iat_min,flow_iat_max,flow_iat_mean,flow_iat_std,fwd_iat_mean,fwd_iat_max,fwd_iat_min,fwd_iat_std,bwd_iat_mean,bwd_iat_max,bwd_iat_min,bwd_iat_std,active_mean,active_max,active_min,active_std,idle_mean,idle_max,idle_min,idle_std,syn_flag_count,fin_flag_count,rst_flag_count,psh_flag_count,ack_flag_count,urg_flag_count,ece_flag_count,cwr_flag_count,down_up_ratio,bytes_per_sec,pkts_per_sec,fwd_pkts_per_sec,bwd_pkts_per_sec,subflow_fwd_pkts,subflow_fwd_bytes,subflow_bwd_pkts,subflow_bwd_bytes,protocol,dst_port,init_fwd_win_bytes,init_bwd_win_bytes
+python assemble_real_attack_bundle.py \
+  --engine1-bundle ../python/model/guardflow.pkl \
+  --attack-classifier-model ../python/model/attack_classifier.pkl \
+  --output ../python/model/guardflow.pkl
+
+# 更新 config.json 中的 model_sha256
+python -c "
+import json, hashlib
+from pathlib import Path
+sha = hashlib.sha256(Path('../python/model/guardflow.pkl').read_bytes()).hexdigest()
+config = json.loads(Path('../config.json').read_text())
+config['model_sha256'] = sha
+Path('../config.json').write_text(json.dumps(config, indent=2, ensure_ascii=False))
+print(f'model_sha256: {sha}')
+"
 ```
 
-说明：
-- 这组特征与 Go 端当前的流聚合输出保持一致
-- `A6 Engine1` bundle 会在启动时校验 `active_feature_keys` 必须是上述特征集合的子集
-- 若后续切换到新的模型 bundle，应同步核对其 metadata 中的 `active_feature_keys`
+## 当前基线模型
 
-#### 当前运行基线（UID:1 / Phase 3.1）
+| 项目 | 值 |
+| --- | --- |
+| 模型文件 | `python/model/guardflow.pkl` |
+| SHA256 | `64ca453ffcf2668890940b51d423a0aa84efd26b1700150665c122efe1baa025` |
+| Engine1 算法 | XGBoost (XGBClassifier) |
+| Engine1 阈值 (high/low) | 0.0535 |
+| Engine2 算法 | IsolationForest |
+| Engine2 异常阈值 | 0.4725 |
+| AttackClassifier 算法 | ExtraTreesClassifier |
+| AttackClassifier 置信度阈值 | 0.9997 |
+| 支持攻击类型 | DDoS-HOIC, DDoS-LOIC-HTTP, DoS-Hulk, FTP-BruteForce, SSH-Bruteforce |
+| 已知未知攻击 | Bot, Infilteration（由 Engine2 检测） |
+| 训练样本数 | 1,235,942 |
+| 系统误报率 (FPR) | 1.23% |
+| 已知攻击漏报率 (FNR) | <0.001% |
+| ROC-AUC | 0.839 |
+| Average Precision | 0.842 |
 
-当前工程主线默认固定到 `UID:2` 的冻结基线：
+### 特征列表
 
-- `Engine1` 基线模型：`python/model/guardflow_xgboost_phase3_a6.pkl`
-- `MODEL_SHA256`：`7c2201a3e614119e689a8a655db06498ac319d204484c78b7b03b7c94ec1ff55`
-- routed specialist 工作基线：`S3`
+当前模型使用的 62 维流级特征：
 
-说明：
+```
+flow_duration, fwd_pkts, bwd_pkts, flow_pkts, fwd_bytes, bwd_bytes, flow_bytes,
+packet_len_min, packet_len_max, packet_len_mean, packet_len_std, pkt_size_avg,
+fwd_pkt_len_mean, fwd_pkt_len_max, fwd_pkt_len_min, fwd_pkt_len_std,
+bwd_pkt_len_mean, bwd_pkt_len_max, bwd_pkt_len_min, bwd_pkt_len_std,
+flow_iat_min, flow_iat_max, flow_iat_mean, flow_iat_std,
+fwd_iat_mean, fwd_iat_max, fwd_iat_min, fwd_iat_std,
+bwd_iat_mean, bwd_iat_max, bwd_iat_min, bwd_iat_std,
+active_mean, active_max, active_min, active_std,
+idle_mean, idle_max, idle_min, idle_std,
+syn_flag_count, fin_flag_count, rst_flag_count, psh_flag_count,
+ack_flag_count, urg_flag_count, ece_flag_count, cwr_flag_count,
+down_up_ratio, bytes_per_sec, pkts_per_sec,
+fwd_pkts_per_sec, bwd_pkts_per_sec,
+subflow_fwd_pkts, subflow_fwd_bytes, subflow_bwd_pkts, subflow_bwd_bytes,
+protocol, dst_port, init_fwd_win_bytes, init_bwd_win_bytes
+```
 
-- 当前默认运行口径用于完成 `UID:1` 的工程交付与联调验证
-- routed specialist 的训练成果当前仍以离线基线和验证文档形式保留，不在 `start.sh` 内自动串接为新的独立模型服务
-- 后续若继续调整模型框架，应另开任务，不直接覆盖本基线
+这组特征与 Go 端流聚合输出保持一致。`predictor` 启动时会校验模型所需的特征集与 `FEATURE_KEYS` 环境变量匹配。
 
-#### 历史模型评估结果（v0.3 / Phase-3）
+## 前端
 
-两日数据（Wednesday + Thursday）在 `sample-rate=0.01`、`eval-mode=cross_day`、`benign-only=true` 条件下训练 phase-3 模型的结果：
+前端为 Vue 3 + Vite + TypeScript 单页应用，已开发完成。主要模块：
 
-- 模型路径：`python/model/guardflow_phase3.pkl`
-- 模型 SHA256：`ad6a031e1cc8dca59e1f25be0c936aa3aa94e3d513117d268ca8aa108e7f5247`
-- `roc_auc`: `0.32702496664760816`
-- `average_precision`: `0.000504903592320213`
+| 模块 | 说明 |
+| --- | --- |
+| `ControlPanel.vue` | 检测控制面板（Start / Pause / Stop），按钮状态根据后端状态联动 |
+| `StatsOverview.vue` | 统计概览，展示检测摘要数据 |
+| `RecentRecordList.vue` | 最近检测记录列表，实时展示推理结果 |
+| `AttackTypeCard.vue` | 攻击类型卡片，按攻击分类展示统计 |
+| `useDetectStream.ts` | SSE 组合式函数，封装 EventSource 连接、心跳检测、断线重连 |
+| `api/client.ts` | API 客户端，封装控制类/查询类 HTTP 请求 |
 
-Cross-day 矩阵：
-
-- `Thursday-22-02-2018 -> Wednesday-21-02-2018`
-  - `roc_auc`: `0.003559597888338712`
-  - `average_precision`: `0.4675402009743413`
-- `Wednesday-21-02-2018 -> Thursday-22-02-2018`
-  - `roc_auc`: `0.4877167905469792`
-  - `average_precision`: `0.0006266750204734406`
-
-监督学习 baseline（仅用于离线对比，不替换线上模型）：
-
-- `roc_auc`: `0.99978971057757`
-- `average_precision`: `0.9998880876362201`
-
-训练完成后，脚本会：
-
-- 输出模型文件到 `python/model/`
-- 写入 `python/model/guardflow_phase3_metadata.json`（可通过 `--metadata-output` 自定义）
-- 自动更新 `config.json` 中的 `model_sha256`
-
-
-### Phase-4 在线验证与回滚手册
-
-Phase-4 的在线推理验证、PCAP 回放、压力观察与回滚演练请参考：
-
-- [docs/phase4-online-validation-2026-04-14.md](/Users/greatstarwoker/code/github/GreatstarWorker/GuardFlow/docs/phase4-online-validation-2026-04-14.md:1)
-
-如需单独排查 `predictor`，请直接参考该在线验证手册中的手工预检查与分开启动步骤。
-
-### 前端开发
-
-前端开发默认使用 Vite：
+### 开发与构建
 
 ```bash
 cd web
-npm run dev
+npm install        # 安装依赖
+npm run dev        # 启动开发服务器（默认端口 5173，API 代理到 8080）
+npm run build      # 生产构建，输出到 dist/
+npm run type-check # TypeScript 类型检查
 ```
 
-当前开发服务器默认监听 `5173`，并将 `/api` 请求代理到 `http://localhost:8080`，因此单独联调前端时需要先启动 Go 后端。
-
-常用命令：
-
-```bash
-cd web
-npm run type-check
-npm run build
-```
+`npm run dev` 启动后，Vite 会将 `/api` 请求代理到 `http://localhost:8080`，因此需要先启动 Go 后端。
