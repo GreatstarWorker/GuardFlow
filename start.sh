@@ -23,14 +23,14 @@ detect_python_runtime() {
   fi
 
   for candidate in "${candidates[@]}"; do
-    if "${candidate}" -c 'import kafka, xgboost' >/dev/null 2>&1; then
+    if "${candidate}" -c 'import kafka, xgboost, pandas' >/dev/null 2>&1; then
       printf '%s\n' "${candidate}"
       return 0
     fi
 
     report="$("${candidate}" -c 'import importlib.util
 mods = []
-for name in ("kafka", "xgboost"):
+for name in ("kafka", "xgboost", "pandas"):
     if importlib.util.find_spec(name) is None:
         mods.append(name)
 print(",".join(mods))' 2>/dev/null || true)"
